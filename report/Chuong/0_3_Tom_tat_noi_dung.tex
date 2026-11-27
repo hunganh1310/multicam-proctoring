@@ -1,0 +1,20 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+\begin{center}
+    \Large{\textbf{TÓM TẮT NỘI DUNG ĐỒ ÁN}}\\
+\end{center}
+\vspace{1cm}
+Thi trực tuyến ngày càng phổ biến trong giáo dục đại học và đào tạo doanh nghiệp, nhưng việc giám sát thủ công qua cuộc gọi video tốn nhiều nhân lực và khó bao quát nhiều thí sinh cùng lúc. Các hệ thống giám sát tự động hiện nay phần lớn chỉ sử dụng một webcam đặt chính diện, vì vậy có nhiều điểm mù như khu vực dưới gầm bàn, hai bên và phía sau màn hình. Đồng thời, do chỉ có một góc nhìn, các hệ thống này thường phát cảnh báo nhầm khi thí sinh chỉ cúi đầu suy nghĩ hoặc viết nháp, làm giảm niềm tin của giám thị vào cảnh báo tự động.
+
+Đồ án lựa chọn hướng tiếp cận sử dụng nhiều camera ở các góc khác nhau, trong đó camera phụ là chiếc điện thoại sẵn có của thí sinh được kết nối qua trình duyệt bằng mã QR, kết hợp các mô hình thị giác máy tính gọn nhẹ có thể chạy thời gian thực trên máy tính cá nhân. Hệ thống gồm ứng dụng web thi trắc nghiệm có hẹn giờ cho thí sinh và giao diện giám sát cho giám thị. Khung hình từ hai camera được gắn nhãn thời gian theo đồng hồ máy chủ nhờ cơ chế đồng bộ kiểu NTP, sau đó được ghép cặp theo thời gian và đưa qua pipeline gồm YuNet và SFace để phát hiện, xác thực khuôn mặt, MediaPipe Face Landmarker để ước lượng tư thế đầu, MediaPipe Hand Landmarker để nhận diện cử chỉ tay và YOLO11 để phát hiện người, điện thoại, sách.
+
+Đóng góp chính của đồ án là bộ máy chấm điểm rủi ro theo luật có kết hợp hai góc nhìn: mỗi camera đưa ra bằng chứng xác nhận, phản bác hoặc không xác định cho từng hành vi, và hệ thống chỉ cảnh báo khi hành vi kéo dài đủ lâu theo ngưỡng thời gian tương ứng với mức xác nhận. Cách làm này vừa phát hiện nhanh hơn khi hai camera cùng xác nhận, vừa giảm báo động nhầm khi camera thứ hai phản bác. Hệ thống còn tự động lưu ảnh và đoạn video bằng chứng, cho phép giám thị xác nhận hoặc bác bỏ cảnh báo. Thử nghiệm trên bộ video tự quay theo kịch bản cho thấy cấu hình hai camera đạt F1 \TODO{x}\% so với \TODO{y}\% của cấu hình một camera và giảm tỷ lệ báo động nhầm từ \TODO{a} xuống \TODO{b} lần/phút, trong khi pipeline vẫn đạt \TODO{n} vòng xử lý mỗi giây trên máy tính cá nhân không dùng GPU.
+\begin{flushright}
+Sinh viên thực hiện\\
+\begin{tabular}{@{}c@{}}
+\textit{(Ký và ghi rõ họ tên)}
+\end{tabular}
+\end{flushright}
+
+\end{document}

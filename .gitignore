@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Node
+node_modules/
+frontend/dist/
+# Dữ liệu chạy & bí mật
+backend/data/
+backend/models/
+backend/certs/
+backend/eval/results/
+.env
+# LaTeX
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.lof
+report/*.lot
+report/*.bbl
+report/*.blg
+report/*.bcf
+report/*.run.xml
+report/*.synctex.gz
+report/*.fdb_latexmk
+report/*.fls
+report/*.glo
+report/*.gls
+report/*.glg
+report/*.ist
+report/*.acn
+report/*.acr
+report/*.alg
+report_overleaf.zip

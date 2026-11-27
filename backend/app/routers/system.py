@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+
+from ..auth import decode_token
+from ..config import get_settings
+from ..streaming.service import service
+from ..utils import public_base_url
+
+router = APIRouter(prefix="/api", tags=["system"])
+
+
+@router.get("/system/info")
+def info():
+    return {
+        "public_base_url": public_base_url(),
+        "models_ready": service.analyzer is not None,
+        "models_error": service.analyzer_error,
+        "server_ts": time.time() * 1000.0,
+        "active_attempts": list(service.processors),
+    }
+
+
+@router.get("/system/time")
+def server_time():
+    return {"ts": time.time() * 1000.0}
+
+
+def _safe_path(root: Path, rel: str) -> Path:
+    p = (root / rel).resolve()
+    if not p.is_relative_to(root.resolve()) or not p.exists():
+        raise HTTPException(404, "Không tìm thấy")
+    return p
+
+
+@router.get("/files/evidence/{rel:path}")
+def evidence_file(rel: str, token: str):
+    """Ảnh/clip bằng chứng – thẻ <img> không gửi được header nên nhận token qua query."""
+    if decode_token(token).get("role") != "proctor":
+        raise HTTPException(403, "Chỉ dành cho giám thị")
+    p = _safe_path(get_settings().evidence_dir, rel)
+    if p.is_dir():
+        p = p / "manifest.json"
+    return FileResponse(p)
+
+
+@router.get("/files/faces/{name}")
+def face_file(name: str, token: str):
+    if decode_token(token).get("role") != "proctor":
+        raise HTTPException(403, "Chỉ dành cho giám thị")
+    return FileResponse(_safe_path(get_settings().faces_dir, name))

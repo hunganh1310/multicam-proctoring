@@ -1,0 +1,14 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+\begin{center}
+    \Large{\textbf{ABSTRACT}}\\
+\end{center}
+\vspace{1cm}
+Online examinations are increasingly common in higher education and corporate training, yet manual invigilation over video calls is labour-intensive and does not scale to many candidates. Most automated proctoring systems rely on a single front-facing webcam, which leaves blind spots such as the area under the desk, both sides of the candidate and the space behind the screen. With only one viewpoint, such systems also raise false alarms whenever a candidate merely looks down to think or to write, which erodes the trust that proctors place in automatic alerts.
+
+This thesis adopts a multi-camera approach in which the candidate's own smartphone, connected through the web browser by scanning a QR code, serves as a secondary side camera, combined with lightweight computer vision models that run in real time on a personal computer. The system consists of a timed multiple-choice exam web application for candidates and a monitoring dashboard for proctors. Frames from both cameras are timestamped on the server clock using an NTP-style synchronisation scheme, paired by time, and processed by a pipeline consisting of YuNet and SFace for face detection and verification, MediaPipe Face Landmarker for head pose estimation, MediaPipe Hand Landmarker for hand gesture analysis, and YOLO11 for detecting persons, phones and books.
+
+The main contribution is a rule-based risk engine with multi-view fusion: each camera provides confirming, contradicting or unknown evidence for every behaviour, and an alert is raised only when the behaviour persists longer than a duration threshold that depends on the level of agreement between the cameras. This allows faster detection when both views agree and fewer false alarms when the second view contradicts the first. The system also records image and video evidence automatically and lets proctors confirm or dismiss each alert. Experiments on a self-recorded, scripted video dataset show that the two-camera configuration achieves an F1-score of \TODO{x}\% compared with \TODO{y}\% for the single-camera configuration and reduces the false alarm rate from \TODO{a} to \TODO{b} per minute, while the pipeline sustains \TODO{n} processing cycles per second on a laptop CPU.
+
+\end{document}

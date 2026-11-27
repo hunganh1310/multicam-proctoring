@@ -1,0 +1,72 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+\section{Đặc tả use case ``Làm bài thi''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Làm bài thi \\ \hline
+\textbf{Tác nhân} & Thí sinh \\ \hline
+\textbf{Tiền điều kiện} & Lượt thi ở trạng thái đang làm bài; còn thời gian làm bài \\ \hline
+\textbf{Luồng chính} &
+1. Hệ thống hiển thị danh sách câu hỏi theo thứ tự của lượt thi, các đáp án đã chọn trước đó và đồng hồ đếm ngược.\newline
+2. Thí sinh chọn đáp án; hệ thống lưu ngay đáp án lên máy chủ.\newline
+3. Thí sinh nhấn ``Nộp bài'' và xác nhận.\newline
+4. Hệ thống chấm điểm, dừng giám sát và hiển thị số câu đúng và điểm. \\ \hline
+\textbf{Luồng thay thế} &
+2a. Thí sinh rời tab hoặc thoát toàn màn hình: hệ thống ghi sự kiện tương ứng.\newline
+2b. Hệ thống phát cảnh báo: thí sinh nhận nhắc nhở chung trên màn hình.\newline
+3a. Hết giờ: hệ thống tự động nộp bài.\newline
+1a. Thí sinh tải lại trang: hệ thống khôi phục câu hỏi, đáp án đã chọn và thời gian còn lại. \\ \hline
+\textbf{Hậu điều kiện} & Lượt thi ở trạng thái đã nộp, có điểm \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Làm bài thi}
+\end{table}
+
+\section{Đặc tả use case ``Quản lý ca thi''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Quản lý ca thi \\ \hline
+\textbf{Tác nhân} & Giám thị \\ \hline
+\textbf{Tiền điều kiện} & Giám thị đã đăng nhập \\ \hline
+\textbf{Luồng chính} &
+1. Giám thị nhập tên và tạo ca thi mới.\newline
+2. Giám thị đặt thời lượng, mô tả, tùy chọn bắt buộc camera phụ, xáo trộn câu hỏi, ghi dữ liệu thô.\newline
+3. Giám thị soạn câu hỏi trực tiếp hoặc nhập từ tệp JSON/CSV.\newline
+4. Giám thị tạo tài khoản thí sinh, tải ảnh chân dung tham chiếu và chọn thí sinh tham gia ca thi.\newline
+5. Hệ thống lưu và hiển thị ca thi trong danh sách. \\ \hline
+\textbf{Luồng thay thế} &
+3a. Tệp câu hỏi sai định dạng hoặc đáp án đúng nằm ngoài danh sách phương án: hệ thống báo lỗi, không lưu.\newline
+4a. Ảnh tham chiếu không có hoặc có nhiều khuôn mặt: hệ thống từ chối ảnh.\newline
+4b. Tên đăng nhập đã tồn tại: hệ thống báo trùng. \\ \hline
+\textbf{Hậu điều kiện} & Ca thi sẵn sàng cho thí sinh vào phòng \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Quản lý ca thi}
+\end{table}
+
+\section{Đặc tả use case ``Giám sát trực tiếp''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Giám sát trực tiếp \\ \hline
+\textbf{Tác nhân} & Giám thị \\ \hline
+\textbf{Tiền điều kiện} & Giám thị đã đăng nhập; ca thi có thí sinh đã vào phòng \\ \hline
+\textbf{Luồng chính} &
+1. Giám thị mở màn hình giám sát của ca thi.\newline
+2. Hệ thống mở kết nối WebSocket, đăng ký nhận ảnh trực tiếp của mọi lượt thi đang diễn ra ở tần suất 1 ảnh/giây mỗi camera.\newline
+3. Hệ thống hiển thị lưới thí sinh với ảnh hai camera, điểm rủi ro, số cảnh báo chưa duyệt và các luật đang kích hoạt; luồng cảnh báo cập nhật theo thời gian thực.\newline
+4. Giám thị chọn một thí sinh để xem chi tiết; ảnh trực tiếp của thí sinh đó được nâng lên 5 ảnh/giây. \\ \hline
+\textbf{Luồng thay thế} & 2a. Mất kết nối: giao diện hiển thị trạng thái mất kết nối và tự kết nối lại. \\ \hline
+\textbf{Hậu điều kiện} & Không thay đổi dữ liệu \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Giám sát trực tiếp}
+\end{table}
+
+\end{document}

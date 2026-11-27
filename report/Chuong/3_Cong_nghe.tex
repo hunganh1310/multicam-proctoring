@@ -1,0 +1,112 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Chương 2 đã xác định các hành vi cần phát hiện và các yêu cầu về độ trễ, hiệu năng, quyền riêng tư. Chương này trình bày nền tảng lý thuyết và công nghệ dùng để đáp ứng các yêu cầu đó, theo hai nhóm: (i) các bài toán thị giác máy tính, đồng bộ thời gian, kết hợp đa nguồn và độ đo đánh giá; (ii) các công nghệ xây dựng ứng dụng web thời gian thực. Với mỗi lựa chọn, chương nêu các phương án thay thế và lý do lựa chọn.
+
+\section{Phát hiện và xác thực khuôn mặt}
+\label{section:3.1}
+Phát hiện khuôn mặt phục vụ hai yêu cầu: nhận biết thí sinh vắng mặt và phát hiện người thứ hai. Xác thực khuôn mặt phục vụ yêu cầu chống thi hộ, gồm so khớp đầu giờ và so khớp định kỳ.
+
+\textbf{YuNet}~\cite{wu2023yunet} là bộ phát hiện khuôn mặt dựa trên CNN rất nhỏ (khoảng 75 nghìn tham số), được tích hợp sẵn trong OpenCV~\cite{bradski2000opencv} qua lớp \texttt{FaceDetectorYN}. Với mỗi khuôn mặt, mô hình trả về khung bao, năm điểm mốc (hai mắt, mũi, hai khóe miệng) và độ tin cậy. Nhờ kích thước nhỏ, YuNet chạy ở mức mili giây trên CPU, phù hợp chạy ở mọi vòng xử lý cho cả hai camera.
+
+\textbf{SFace}~\cite{zhong2021sface} là mô hình nhận dạng khuôn mặt ánh xạ ảnh mặt đã căn chỉnh thành véc-tơ đặc trưng 128 chiều trên siêu cầu. Mô hình được huấn luyện với hàm mất mát sigmoid ràng buộc trên siêu cầu, giúp giảm ảnh hưởng của dữ liệu nhiễu so với các hàm mất mát biên góc như ArcFace~\cite{deng2019arcface}. Hai khuôn mặt được so khớp bằng độ tương đồng cosine
+\begin{equation}
+s(\mathbf{a}, \mathbf{b}) = \frac{\mathbf{a}\cdot\mathbf{b}}{\lVert\mathbf{a}\rVert\,\lVert\mathbf{b}\rVert},
+\end{equation}
+và được coi là cùng một người khi $s$ vượt ngưỡng; OpenCV khuyến nghị ngưỡng 0,363 cho SFace. Hệ thống dùng năm điểm mốc của YuNet để căn chỉnh ảnh trước khi trích đặc trưng.
+
+\textit{Phương án thay thế.} Bộ phát hiện Haar cascade nhanh nhưng kém với mặt nghiêng và ánh sáng yếu; MTCNN và RetinaFace chính xác hơn nhưng nặng hơn nhiều lần; dlib HOG chậm trên ảnh lớn. Với nhận dạng, FaceNet hay ArcFace bản ResNet-100 cho độ chính xác cao hơn nhưng cần GPU để chạy định kỳ cho nhiều thí sinh. Cặp YuNet--SFace được chọn vì đã có sẵn trong OpenCV dưới dạng ONNX, không phụ thuộc thêm thư viện, chạy tốt trên CPU và đủ chính xác cho bài toán xác thực một-một trong điều kiện thí sinh hợp tác.
+
+\section{Ước lượng tư thế đầu}
+\label{section:3.2}
+Tư thế đầu được dùng để phát hiện thí sinh quay đầu hoặc nhìn ra ngoài màn hình kéo dài. Tư thế đầu thường được biểu diễn bằng ba góc Euler: \emph{yaw} (quay trái/phải), \emph{pitch} (ngẩng/cúi) và \emph{roll} (nghiêng)~\cite{murphy2009headpose}.
+
+\textbf{MediaPipe Face Landmarker}~\cite{lugaresi2019mediapipe,kartynnik2019facemesh} ước lượng 478 điểm mốc ba chiều trên khuôn mặt và có thể xuất \emph{ma trận biến đổi khuôn mặt} $\mathbf{M}\in\mathbb{R}^{4\times4}$ đưa mô hình mặt chuẩn về vị trí của khuôn mặt trong ảnh. Từ ma trận quay $\mathbf{R}=\mathbf{M}_{1:3,1:3}$, các góc được tính theo
+\begin{equation}
+\text{pitch}=\operatorname{atan2}(R_{32},R_{33}),\quad
+\text{yaw}=\operatorname{atan2}\!\left(-R_{31},\sqrt{R_{11}^2+R_{21}^2}\right),\quad
+\text{roll}=\operatorname{atan2}(R_{21},R_{11}).
+\end{equation}
+Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị tư thế trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này. Các điểm mốc ở vùng tai và miệng còn được dùng cho luật ``tay đưa lên tai/miệng''.
+
+\textit{Phương án thay thế.} Cách cổ điển là giải bài toán Perspective-n-Point bằng \texttt{solvePnP} của OpenCV từ sáu điểm mốc 2D và một mô hình mặt 3D trung bình; cách này đơn giản nhưng nhạy với sai số điểm mốc. Các mô hình hồi quy góc trực tiếp như 6DRepNet chính xác nhưng cần GPU. Face Landmarker được chọn vì vừa cho góc ổn định, vừa cung cấp điểm mốc dùng lại cho luật cử chỉ tay, và chạy dưới 15~ms trên CPU.
+
+\section{Nhận diện điểm mốc bàn tay}
+\label{section:3.3}
+\textbf{MediaPipe Hand Landmarker}~\cite{zhang2020mediapipehands} gồm hai giai đoạn: một bộ phát hiện lòng bàn tay định vị vùng tay, sau đó một mô hình hồi quy 21 điểm mốc (cổ tay, các khớp và đầu ngón) kèm nhãn tay trái/phải. Từ các điểm mốc, hệ thống suy ra ba loại dấu hiệu: tay gần tai hoặc miệng (khoảng cách từ đầu ngón tới điểm mốc mặt nhỏ hơn một tỷ lệ của bề rộng mặt), tay dưới mép bàn (cổ tay nằm dưới đường mép bàn trên ảnh camera phụ), và cầm vật thể (khung bao bàn tay chồng lấn với khung bao điện thoại hoặc sách).
+
+\textit{Phương án thay thế.} OpenPose ước lượng đồng thời khung xương toàn thân và bàn tay nhưng rất nặng; MediaPipe Holistic gộp mặt, thân và tay nhưng chậm hơn khi chỉ cần tay. Hand Landmarker được chọn vì nhẹ, ổn định với tay bị che một phần và chạy trên CPU khoảng 10--15~ms mỗi ảnh.
+
+\section{Phát hiện vật thể với YOLO}
+\label{section:3.4}
+Họ mô hình YOLO~\cite{redmon2016yolo} giải bài toán phát hiện vật thể theo kiểu một giai đoạn: một mạng duy nhất dự đoán trực tiếp khung bao và lớp trên lưới đặc trưng, nhờ đó nhanh hơn các phương pháp hai giai đoạn như Faster R-CNN. Phiên bản YOLO11 của Ultralytics~\cite{jocher2024yolo11} có biến thể \emph{nano} với khoảng 2,6 triệu tham số, được huấn luyện trên COCO~\cite{lin2014coco} với 80 lớp, trong đó có \texttt{person}, \texttt{cell phone}, \texttt{book} và \texttt{laptop}. Hệ thống dùng lớp \texttt{person} để đếm người, \texttt{cell phone} để phát hiện điện thoại, \texttt{book} cho sách và tài liệu; lớp \texttt{remote} thường bị nhầm với điện thoại cầm tay nên được gộp vào lớp điện thoại với độ tin cậy giảm. Ultralytics cũng hỗ trợ tinh chỉnh (fine-tune) trên bộ dữ liệu riêng và xuất sang ONNX hoặc OpenVINO để tăng tốc.
+
+\textit{Phương án thay thế.} SSD-MobileNet nhẹ nhưng kém chính xác với vật nhỏ như điện thoại; Faster R-CNN và RT-DETR chính xác hơn nhưng chậm trên CPU. YOLO11n được chọn vì cân bằng tốt giữa tốc độ và độ chính xác, có công cụ huấn luyện lại thuận tiện. Do đây là mô hình nặng nhất trong pipeline, hệ thống chỉ chạy YOLO một lần sau mỗi ba vòng xử lý (Mục~\ref{section:5.3}).
+
+\section{Đồng bộ thời gian giữa các thiết bị}
+\label{section:3.5}
+Webcam và điện thoại là hai thiết bị có đồng hồ độc lập và độ trễ mạng khác nhau, nên thời điểm máy chủ nhận được khung hình không phản ánh đúng thời điểm chụp. Giao thức NTP~\cite{mills1991ntp} ước lượng độ lệch đồng hồ $\theta$ giữa client và máy chủ từ bốn mốc thời gian của một lượt hỏi--đáp. Khi máy chủ trả lời ngay, có thể rút gọn thành ba mốc: client gửi tại $t_0$, máy chủ ghi $t_s$, client nhận tại $t_1$; khi đó
+\begin{equation}
+\theta = t_s - \frac{t_0 + t_1}{2}, \qquad \delta = t_1 - t_0,
+\end{equation}
+với giả thiết độ trễ hai chiều bằng nhau; sai số của $\theta$ bị chặn bởi $\delta/2$. Vì vậy các mẫu có thời gian khứ hồi $\delta$ nhỏ đáng tin cậy hơn. Sau khi biết $\theta$, client gắn cho mỗi khung hình nhãn thời gian $t_{\text{chụp}}+\theta$ theo đồng hồ máy chủ, và máy chủ ghép các khung hình của hai camera theo nhãn này. Chi tiết cơ chế được trình bày ở Mục~\ref{section:5.1}.
+
+\section{Kết hợp thông tin đa nguồn}
+\label{section:3.6}
+Theo tổng quan của Atrey và cộng sự~\cite{atrey2010multimodal}, việc kết hợp nhiều nguồn thông tin có thể thực hiện ở mức đặc trưng (\emph{early fusion}), mức quyết định (\emph{late fusion}) hoặc kết hợp lai. Kết hợp mức đặc trưng cần huấn luyện một mô hình chung trên dữ liệu đồng bộ của mọi nguồn, đòi hỏi bộ dữ liệu lớn. Kết hợp mức quyết định để mỗi nguồn tự đưa ra kết luận rồi gộp lại bằng luật hoặc trọng số, dễ giải thích và vẫn hoạt động khi một nguồn bị mất. Ngoài ra, với dữ liệu video, yếu tố \emph{thời gian} rất quan trọng: một hành vi kéo dài nhiều giây có ý nghĩa khác hẳn một khung hình nhiễu.
+
+Đồ án áp dụng kết hợp mức quyết định có xét thời gian: mỗi camera đưa ra bằng chứng ba giá trị (xác nhận, phản bác, không xác định) cho từng hành vi tại mỗi thời điểm, và risk engine dùng máy trạng thái để tích lũy thời lượng theo mức đồng thuận giữa các camera. Lựa chọn này phù hợp với điều kiện ít dữ liệu gán nhãn, yêu cầu giải thích được cho giám thị và yêu cầu vẫn hoạt động khi chỉ có một camera. Thiết kế chi tiết được trình bày ở Mục~\ref{section:5.2}.
+
+\section{Độ đo đánh giá}
+\label{section:3.7}
+Hệ thống được đánh giá ở mức sự kiện. Gọi $TP$ là số cảnh báo khớp với một đoạn hành vi được gán nhãn, $FP$ là số cảnh báo không khớp đoạn nào (báo động nhầm) và $FN$ là số đoạn hành vi không được cảnh báo. Các độ đo chuẩn~\cite{powers2011evaluation} được dùng:
+\begin{equation}
+P = \frac{TP}{TP+FP},\qquad R = \frac{TP}{TP+FN},\qquad F_1 = \frac{2PR}{P+R}.
+\end{equation}
+Do hành vi gian lận hiếm trong một buổi thi thực tế, đồ án dùng thêm \emph{tỷ lệ báo động nhầm} tính bằng số $FP$ trên mỗi phút video, phản ánh trực tiếp gánh nặng của giám thị. Độ trễ cảnh báo là khoảng thời gian từ lúc hành vi bắt đầu đến lúc cảnh báo được phát. Về hiệu năng, đồ án đo số vòng xử lý mỗi giây của pipeline, thời gian xử lý của từng mô hình, mức sử dụng CPU và RAM.
+
+\section{Công nghệ xây dựng ứng dụng}
+\label{section:3.8}
+\subsection{Thu hình ảnh trên trình duyệt và truyền thời gian thực}
+API \texttt{getUserMedia} của chuẩn Media Capture and Streams~\cite{w3cmediacapture} cho phép trang web truy cập camera sau khi người dùng cấp quyền, với điều kiện trang chạy trong \emph{ngữ cảnh an toàn} (HTTPS hoặc \texttt{localhost}). Điều này cho phép điện thoại trở thành camera phụ chỉ bằng trình duyệt, nhưng cũng buộc máy chủ phải phục vụ qua HTTPS trong mạng cục bộ.
+
+Để truyền khung hình, đồ án so sánh ba phương án. HTTP polling đơn giản nhưng tốn chi phí thiết lập kết nối cho từng ảnh. WebRTC truyền video nén liên khung với độ trễ thấp nhất, nhưng máy chủ phải giải mã luồng video, khó gắn nhãn thời gian cho từng khung và cần thêm hạ tầng báo hiệu. WebSocket~\cite{rfc6455} cung cấp kênh hai chiều, bền vững trên một kết nối TCP, cho phép gửi từng ảnh JPEG kèm phần đầu nhị phân chứa số thứ tự và nhãn thời gian, đồng thời dùng chung kênh cho thông điệp đồng bộ đồng hồ và cảnh báo. WebSocket được chọn vì kiểm soát được từng khung hình và đơn giản khi triển khai cục bộ; đổi lại băng thông lớn hơn WebRTC, được bù bằng việc giới hạn độ phân giải 640 điểm ảnh và khoảng 8 khung hình mỗi giây.
+
+\subsection{Máy chủ: FastAPI}
+FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ sẵn WebSocket, kiểm tra dữ liệu bằng Pydantic và tự sinh tài liệu API. Vì toàn bộ mô hình thị giác máy tính có thư viện Python (OpenCV, MediaPipe, Ultralytics), dùng Python cho máy chủ giúp tránh phải tách dịch vụ suy luận riêng. Phần mạng chạy trên vòng lặp sự kiện \texttt{asyncio}, còn phần suy luận chạy trên các luồng nền; các thư viện suy luận giải phóng khóa GIL khi tính toán nên các luồng chạy song song được. Các phương án thay thế gồm Flask (không có hỗ trợ bất đồng bộ và WebSocket sẵn), Django Channels (nặng, nhiều thành phần không cần thiết), hoặc Node.js (phải gọi sang tiến trình Python để suy luận).
+
+\subsection{Giao diện: React}
+React~\cite{react} được dùng để xây dựng ứng dụng web một trang cho cả thí sinh, điện thoại và giám thị. Mô hình thành phần và hook giúp tái sử dụng các khối như khung video, trình phát bằng chứng và kết nối WebSocket. Vite được dùng làm công cụ đóng gói. Vue hoặc Svelte cũng đáp ứng được yêu cầu; React được chọn vì hệ sinh thái lớn và sinh viên đã quen thuộc.
+
+\subsection{Lưu trữ và đóng gói}
+SQLite~\cite{sqlite} là CSDL quan hệ nhúng, lưu trong một tệp, không cần dịch vụ riêng, phù hợp với mục tiêu chạy trên một máy cá nhân; chế độ ghi WAL cho phép đọc và ghi đồng thời từ nhiều luồng. Truy cập CSDL qua SQLAlchemy nên có thể chuyển sang PostgreSQL khi mở rộng. Ảnh và đoạn video bằng chứng lưu trên hệ thống tệp, CSDL chỉ lưu đường dẫn. Docker Compose~\cite{docker} đóng gói máy chủ, giao diện đã biên dịch và các mô hình thành một dịch vụ khởi chạy bằng một lệnh.
+
+\section{Tổng hợp lựa chọn công nghệ}
+Bảng~\ref{tab:tong_hop_cong_nghe} tổng hợp mối liên hệ giữa yêu cầu ở Chương~2 và công nghệ được chọn.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{4.1cm}|p{3.4cm}|p{5.6cm}|}
+\hline
+\textbf{Yêu cầu} & \textbf{Lựa chọn} & \textbf{Phương án thay thế đã cân nhắc} \\ \hline
+Vắng mặt, người thứ hai & YuNet, YOLO11n (person) & Haar cascade, MTCNN, RetinaFace \\ \hline
+Chống thi hộ & SFace (cosine) & FaceNet, ArcFace ResNet-100 \\ \hline
+Quay đầu, nhìn ra ngoài & Face Landmarker + ma trận quay & solvePnP, 6DRepNet \\ \hline
+Cử chỉ tay & Hand Landmarker & OpenPose, MediaPipe Holistic \\ \hline
+Điện thoại, sách & YOLO11n (COCO), có thể fine-tune & SSD-MobileNet, Faster R-CNN, RT-DETR \\ \hline
+Đồng bộ đa camera & Ping/pong kiểu NTP + nhãn thời gian & Dùng thời điểm nhận, WebRTC RTP timestamp \\ \hline
+Giảm báo động nhầm & Kết hợp mức quyết định + máy trạng thái & Kết hợp mức đặc trưng (cần nhiều dữ liệu) \\ \hline
+Camera trên trình duyệt & getUserMedia + HTTPS & Ứng dụng di động riêng \\ \hline
+Truyền khung hình & WebSocket + JPEG & WebRTC, HTTP polling \\ \hline
+Máy chủ & FastAPI (Python) & Flask, Django Channels, Node.js \\ \hline
+Giao diện & React + Vite & Vue, Svelte \\ \hline
+Lưu trữ, đóng gói & SQLite, Docker Compose & PostgreSQL \\ \hline
+\end{tabular}
+\caption{Tổng hợp lựa chọn công nghệ}
+\label{tab:tong_hop_cong_nghe}
+\end{table}
+
+Chương này đã trình bày các mô hình thị giác máy tính gọn nhẹ cho từng bài toán con, cơ sở của việc đồng bộ đồng hồ và kết hợp đa nguồn ở mức quyết định, các độ đo đánh giá, và các công nghệ web cho phép biến điện thoại thành camera phụ. Chương tiếp theo trình bày cách các thành phần này được ghép thành kiến trúc hệ thống hoàn chỉnh, cùng với kết quả xây dựng, kiểm thử và đánh giá.
+
+\end{document}

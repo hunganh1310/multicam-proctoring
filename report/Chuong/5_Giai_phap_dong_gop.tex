@@ -1,0 +1,164 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Chương 4 đã trình bày hệ thống ở góc độ thiết kế và xây dựng phần mềm. Chương này đi sâu vào bốn giải pháp kỹ thuật mà đồ án tâm đắc nhất, cũng là những vấn đề khó nhất trong quá trình thực hiện: (i) thu nhận và đồng bộ khung hình từ nhiều camera chỉ bằng trình duyệt; (ii) risk engine kết hợp hai góc nhìn để giảm báo động nhầm; (iii) lịch chạy mô hình theo tần suất để chạy thời gian thực trên CPU; và (iv) phương pháp đánh giá phát lại offline cho phép so sánh công bằng một camera và hai camera. Mỗi mục gồm phần đặt vấn đề, giải pháp và kết quả.
+
+\section{Thu nhận và đồng bộ khung hình đa camera qua trình duyệt}
+\label{section:5.1}
+
+\subsection{Đặt vấn đề}
+Để biến điện thoại sẵn có của thí sinh thành camera phụ mà không phải cài ứng dụng, hệ thống phải lấy hình ảnh qua trình duyệt. Điều này đặt ra ba khó khăn. Thứ nhất, trình duyệt chỉ cho phép mở camera trên ngữ cảnh an toàn, nên máy chủ trong mạng cục bộ phải phục vụ qua HTTPS và điện thoại phải truy cập được bằng địa chỉ IP. Thứ hai, webcam và điện thoại có đồng hồ độc lập, có thể lệch nhau hàng trăm mili giây đến vài giây, và độ trễ mạng của Wi-Fi điện thoại thường lớn và dao động hơn của máy tính. Nếu máy chủ ghép khung hình theo thời điểm nhận, hai ảnh được coi là ``cùng lúc'' có thể thực ra cách nhau nửa giây; khi đó luật kết hợp hai góc sẽ đối chiếu hai thời điểm khác nhau, ví dụ tay thí sinh đã rút về trên bàn ở camera phụ nhưng camera chính vẫn đang ghi nhận cúi đầu. Thứ ba, khi mạng chậm, nếu client vẫn gửi đều đặn thì hàng đợi gửi sẽ phình ra và độ trễ tăng dần không giới hạn.
+
+\subsection{Giải pháp}
+\textbf{Định dạng gói tin có nhãn thời gian.} Mỗi khung hình được gửi qua WebSocket dưới dạng một gói nhị phân gồm phần đầu 20 byte và dữ liệu JPEG: 4 byte định danh \texttt{FRM1}, 4 byte số thứ tự, 8 byte nhãn thời gian chụp (số thực, mili giây theo đồng hồ máy chủ) và 4 byte kích thước ảnh. Định dạng nhị phân tránh được chi phí mã hóa base64 (tăng 33\% kích thước) và cho phép máy chủ đọc phần đầu mà không cần giải mã ảnh.
+
+\textbf{Ước lượng độ lệch đồng hồ.} Ngay sau khi kết nối, client gửi 8 thông điệp \texttt{ping} chứa thời điểm gửi $t_0$; máy chủ trả \texttt{pong} kèm thời điểm của máy chủ $t_s$; client ghi thời điểm nhận $t_1$. Mỗi mẫu cho một ước lượng độ lệch $\theta_i = t_{s,i} - (t_{0,i}+t_{1,i})/2$ với cận sai số $\delta_i/2$, trong đó $\delta_i = t_{1,i}-t_{0,i}$ (Mục~\ref{section:3.5}). Vì sai số tỷ lệ với thời gian khứ hồi, client sắp xếp các mẫu theo $\delta_i$, giữ lại nửa có $\delta_i$ nhỏ nhất và lấy trung vị của $\theta_i$ trong nửa đó:
+\begin{equation}
+\hat\theta = \operatorname{median}\{\theta_i \mid \delta_i \le \operatorname{median}(\delta)\}.
+\end{equation}
+Cách này loại bỏ các mẫu bị trễ bất đối xứng (ví dụ gói tin bị giữ lại ở bộ đệm Wi-Fi) mà vẫn bền với nhiễu hơn việc chỉ lấy một mẫu tốt nhất. Cứ 15 giây client gửi thêm 3 mẫu và cập nhật $\hat\theta$ trên cửa sổ 30 mẫu gần nhất, nhờ đó theo kịp hiện tượng trôi đồng hồ. Mỗi khung hình được gắn nhãn $t_{\text{chụp}} + \hat\theta$ ngay tại thời điểm vẽ ảnh từ luồng video lên canvas, trước khi nén JPEG, nên thời gian nén và truyền không ảnh hưởng đến nhãn. Ở phía máy chủ, nếu nhãn lệch quá 5 giây so với thời điểm nhận (client chưa đồng bộ xong hoặc đồng hồ sai lớn) thì nhãn được thay bằng thời điểm nhận.
+
+\textbf{Kiểm soát tắc nghẽn phía client.} Trước khi chụp mỗi khung, client kiểm tra lượng dữ liệu còn nằm trong bộ đệm gửi của WebSocket (\texttt{bufferedAmount}); nếu vượt ngưỡng 1,5~MB thì bỏ qua khung hình đó. Ngoài ra, client không chụp khung mới khi khung trước chưa nén xong. Hai cơ chế này biến tình trạng mạng chậm thành giảm số khung hình mỗi giây thay vì tăng độ trễ, phù hợp với yêu cầu giám sát thời gian thực.
+
+\textbf{Bộ đệm vòng và ghép khung phía máy chủ.} Mỗi camera của một lượt thi có một bộ đệm vòng lưu các khung hình trong 12 giây gần nhất, sắp xếp theo nhãn thời gian. Khung hình đến trễ (do mạng xáo trộn thứ tự) được chèn đúng vị trí bằng tìm kiếm nhị phân nếu còn nằm trong cửa sổ. Ở mỗi vòng xử lý, bộ đồng bộ lấy khung mới nhất của camera chính làm tham chiếu tại thời điểm $t_{\text{ref}}$, rồi tìm khung của camera phụ có nhãn gần $t_{\text{ref}}$ nhất bằng tìm kiếm nhị phân. Nếu độ lệch vượt ngưỡng dung sai (mặc định 200~ms) thì camera phụ được coi là không có thông tin ở vòng đó, thay vì dùng một khung hình cũ có thể gây kết luận sai. Bộ đồng bộ ghi lại độ lệch thực tế của mỗi cặp để giám thị theo dõi chất lượng đồng bộ. Cũng bộ đệm này được dùng để cắt đoạn video bằng chứng trải dài cả trước lẫn sau thời điểm cảnh báo: sau khi cảnh báo được phát 3 giây, hệ thống lấy các khung hình của cả hai camera trong khoảng $[t_{\text{bắt đầu}}-5\text{ s},\ t_{\text{cảnh báo}}+3\text{ s}]$, lấy mẫu 5 khung mỗi giây theo thời gian, ghép hai camera cạnh nhau và lưu thành chuỗi ảnh kèm tệp mô tả để phát được trên mọi trình duyệt.
+
+\textbf{HTTPS trong mạng cục bộ.} Tập lệnh khởi động tự sinh chứng chỉ tự ký có trường \emph{Subject Alternative Name} chứa \texttt{localhost} và địa chỉ IP mạng cục bộ được phát hiện tự động, rồi máy chủ in ra địa chỉ để mã hóa vào QR. Mã QR chứa đường dẫn tới trang camera phụ kèm mã bí mật ngẫu nhiên 192 bit của lượt thi, nên điện thoại không cần đăng nhập và cũng không thể gửi hình vào lượt thi khác.
+
+\subsection{Kết quả đạt được}
+Điện thoại Android và iOS có thể trở thành camera phụ chỉ sau một lần quét QR. Trong thử nghiệm với \TODO{thiết bị}, độ lệch đồng hồ ước lượng giữa điện thoại và máy chủ là \TODO{x}~ms, thời gian khứ hồi nhỏ nhất \TODO{y}~ms, và độ lệch trung bình giữa hai khung hình được ghép là \TODO{z}~ms (tối đa \TODO{w}~ms), nhỏ hơn nhiều so với khoảng cách giữa hai vòng xử lý (200~ms). \TODO{so sánh với trường hợp ghép theo thời điểm nhận: độ lệch thực tế khi tắt đồng bộ đồng hồ}
+
+\section{Risk engine kết hợp hai góc nhìn}
+\label{section:5.2}
+
+\subsection{Đặt vấn đề}
+Các mô hình thị giác máy tính cho kết quả trên từng khung hình và có nhiễu: YOLO có thể nhận nhầm một vật màu đen là điện thoại trong một khung, YuNet có thể mất khuôn mặt khi thí sinh cúi đầu, Hand Landmarker có thể không thấy tay khi bị che. Nếu cảnh báo ngay khi một khung hình có dấu hiệu, giám thị sẽ bị ngập trong cảnh báo nhầm. Cách phổ biến là yêu cầu dấu hiệu kéo dài liên tục trong một khoảng thời gian, nhưng một ngưỡng thời gian duy nhất buộc phải đánh đổi: ngưỡng ngắn thì nhiều báo nhầm, ngưỡng dài thì cảnh báo chậm và bỏ sót hành vi ngắn.
+
+Khi có hai camera, câu hỏi đặt ra là kết hợp chúng như thế nào. Phép ``hoặc'' (cảnh báo khi bất kỳ camera nào thấy) làm tăng số phát hiện nhưng cũng cộng dồn báo nhầm của cả hai. Phép ``và'' (chỉ cảnh báo khi cả hai cùng thấy) giảm báo nhầm nhưng bỏ sót những hành vi vốn chỉ một camera nhìn thấy được, chẳng hạn điện thoại giấu dưới gầm bàn chỉ camera phụ thấy. Ngoài ra, sự \emph{vắng mặt} của dấu hiệu ở một camera mang ý nghĩa khác nhau tùy hành vi: camera phụ không thấy điện thoại không chứng minh được thí sinh không dùng điện thoại (có thể bị che), nhưng camera phụ vẫn thấy người ngồi tại chỗ là bằng chứng mạnh rằng thí sinh không vắng mặt.
+
+\subsection{Giải pháp}
+\textbf{Bằng chứng ba giá trị.} Với mỗi hành vi $b$ và mỗi camera $c$, một hàm bằng chứng $e_b^c(t)\in\{\text{xác nhận},\ \text{phản bác},\ \text{không rõ}\}$ được định nghĩa dựa trên các đặc trưng đã suy diễn của camera đó. ``Phản bác'' chỉ được dùng khi camera thực sự quan sát được bằng chứng ngược lại; khi sự vắng mặt của dấu hiệu không mang thông tin (như vật thể có thể bị che), hàm trả về ``không rõ''. Bảng~\ref{tab:bang_chung} tóm tắt bằng chứng của các luật.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{2.6cm}|p{5.4cm}|p{5.6cm}|}
+\hline
+\textbf{Hành vi} & \textbf{Camera chính} & \textbf{Camera phụ} \\ \hline
+Vắng mặt & XN: không có mặt và không có người; PB: thấy mặt & XN: không thấy người; PB: thấy người \\ \hline
+Người thứ hai & XN: $\ge 2$ mặt hoặc $\ge 2$ người & XN: $\ge 2$ người \\ \hline
+Điện thoại / sách & XN: YOLO phát hiện & XN: YOLO phát hiện \\ \hline
+Quay đầu, nhìn ra ngoài (camera chính bắt buộc) & XN: $|\Delta\text{yaw}|>30^\circ$, $\Delta\text{pitch}<-22^\circ$ hoặc $>20^\circ$ so với tư thế chuẩn; PB: trong ngưỡng & XN: tay dưới bàn, cầm vật hoặc thấy điện thoại; PB: tay đặt trên bàn, không có gì bất thường \\ \hline
+Tay lên tai/miệng & XN: tay gần tai/miệng; PB: thấy mặt, tay không gần & XN: tay trong vùng đầu; PB: cả hai tay trên bàn \\ \hline
+Tay dưới gầm bàn & XN: cổ tay sát mép dưới ảnh & XN: cổ tay dưới mép bàn hoặc không thấy tay; PB: tay trên bàn \\ \hline
+Cầm vật thể & XN: khung tay chồng khung vật & XN: khung tay chồng khung vật \\ \hline
+\end{tabular}
+\caption{Bằng chứng của từng camera cho các hành vi (XN: xác nhận, PB: phản bác; trường hợp còn lại: không rõ)}
+\label{tab:bang_chung}
+\end{table}
+
+Luật \emph{quay đầu, nhìn ra ngoài} minh họa cách kết hợp \emph{chéo hành vi}: camera phụ không đo được tư thế đầu, nhưng thấy được \emph{lý do} thí sinh cúi xuống. Nếu thí sinh cúi đầu trong khi camera phụ thấy hai tay vẫn đặt trên bàn và không có vật lạ, nhiều khả năng thí sinh đang viết nháp hoặc suy nghĩ; ngược lại nếu tay ở dưới bàn hoặc đang cầm vật, hành vi cúi đầu trở nên đáng ngờ hơn nhiều. Luật này còn đặt camera chính là camera \emph{bắt buộc}: chỉ riêng bằng chứng của camera phụ không đủ để kết luận thí sinh quay đầu.
+
+\textbf{Mức xác nhận.} Tại mỗi thời điểm, các bằng chứng được gộp thành một mức xác nhận $\ell_b(t)$:
+\begin{equation}
+\ell_b(t) =
+\begin{cases}
+2 & \text{nếu ít nhất hai camera xác nhận},\\
+1 & \text{nếu đúng một camera xác nhận và không camera nào phản bác},\\
+0{,}5 & \text{nếu đúng một camera xác nhận nhưng có camera phản bác},\\
+0 & \text{các trường hợp còn lại (hoặc camera bắt buộc không xác nhận)}.
+\end{cases}
+\end{equation}
+Mỗi mức ứng với một ngưỡng thời gian: $t_{\text{multi}}$ cho mức 2, $t_{\text{single}}$ cho mức từ 1 trở lên, và $t_{\text{contested}}$ cho mức từ 0,5 trở lên ($t_{\text{multi}} < t_{\text{single}} < t_{\text{contested}}$; $t_{\text{contested}}=\infty$ nghĩa là không bao giờ cảnh báo khi bị phản bác). Bảng~\ref{tab:nguong} liệt kê các ngưỡng mặc định, được chọn ban đầu theo kinh nghiệm rồi tinh chỉnh trên một phần bộ dữ liệu.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Hành vi} & \textbf{Mức độ} & $t_{\text{multi}}$ (s) & $t_{\text{single}}$ (s) & $t_{\text{contested}}$ (s) \\ \hline
+Vắng mặt & cao & 3 & 5 & 15 \\ \hline
+Người thứ hai & cao & 1,5 & 3 & -- \\ \hline
+Điện thoại & cao & 0,6 & 1,5 & -- \\ \hline
+Sách/tài liệu & trung bình & 1,5 & 3 & -- \\ \hline
+Quay đầu, nhìn ra ngoài & trung bình & 2 & 4 & 9 \\ \hline
+Tay lên tai/miệng & trung bình & 2 & 4 & -- \\ \hline
+Tay dưới gầm bàn & trung bình & 2,5 & 5 & 12 \\ \hline
+Cầm vật thể & trung bình & 1 & 2 & -- \\ \hline
+\end{tabular}
+\caption{Ngưỡng thời gian mặc định theo mức xác nhận}
+\label{tab:nguong}
+\end{table}
+
+\textbf{Máy trạng thái có dung sai ngắt quãng.} Với mỗi luật và mỗi mức, engine lưu thời điểm mức đó bắt đầu được thỏa mãn liên tục. Do mô hình có thể bỏ lỡ một vài khung hình giữa chừng, một khoảng gián đoạn ngắn hơn $g$ giây (mặc định 1--1,5~s) không làm đặt lại bộ đếm. Một \emph{giai đoạn} hành vi bắt đầu khi mức đầu tiên lớn hơn 0 và kết thúc khi mức bằng 0 liên tục quá $g$ giây. Mỗi giai đoạn phát tối đa một cảnh báo, nhờ đó một hành vi kéo dài không sinh ra hàng loạt cảnh báo trùng lặp. Thuật toán~\ref{alg:risk} mô tả một bước cập nhật.
+
+\begin{algorithm}[H]
+\caption{Một bước cập nhật của risk engine cho luật $b$ tại thời điểm $t$}
+\label{alg:risk}
+\KwIn{quan sát $O_t$ của các camera; trạng thái $S_b$ (since, last\_ok, episode, alert)}
+$E \leftarrow \{c: e_b^c(O_t)\}$\;
+$\ell \leftarrow$ \textsc{MứcXácNhận}($E$, camera bắt buộc của $b$)\;
+\If{$\ell > 0$}{
+  \lIf{$S_b$.episode = \textsc{null}}{$S_b$.episode $\leftarrow t$}
+  $S_b$.last\_pos $\leftarrow t$\;
+}
+\ForEach{mức $k \in \{\text{multi}{:}2,\ \text{single}{:}1,\ \text{contested}{:}0{,}5\}$}{
+  \uIf{$\ell \ge k$}{
+    \lIf{$S_b$.since$[k]$ = \textsc{null}}{$S_b$.since$[k] \leftarrow t$}
+    $S_b$.last\_ok$[k] \leftarrow t$\;
+  }
+  \lElseIf{$t - S_b$.last\_ok$[k] > g_b$}{$S_b$.since$[k] \leftarrow$ \textsc{null}}
+}
+\If{$S_b$.alert = \textsc{null}}{
+  \ForEach{mức $k$ theo thứ tự multi, single, contested}{
+    \If{$S_b$.since$[k] \ne$ \textsc{null} \textbf{and} $t - S_b$.since$[k] \ge T_b[k]$}{
+      $S_b$.alert $\leftarrow$ \textsc{PhátCảnhBáo}($b$, $S_b$.episode, $t$, $k$)\; \textbf{break}\;
+    }
+  }
+}
+\If{$S_b$.episode $\ne$ \textsc{null} \textbf{and} $\ell = 0$ \textbf{and} $t - S_b$.last\_pos $> g_b$}{
+  đóng giai đoạn: ghi thời điểm kết thúc vào $S_b$.alert (nếu có); đặt lại $S_b$\;
+}
+\end{algorithm}
+
+\textbf{Tư thế chuẩn cho từng thí sinh.} Vị trí webcam và thói quen ngồi khác nhau khiến góc ``nhìn thẳng màn hình'' của mỗi người khác nhau; ví dụ webcam đặt thấp làm pitch luôn âm. Engine lấy trung vị của 10 lần ước lượng tư thế đầu tiên sau khi bắt đầu làm bài làm tư thế chuẩn và xét độ lệch so với tư thế này, thay vì dùng góc tuyệt đối.
+
+\textbf{Điểm rủi ro.} Mỗi cảnh báo có điểm $w_{\text{mức độ}}\times(1{,}3$ nếu được xác nhận từ hai góc$)$, với $w$ bằng 25, 12 và 5 cho mức cao, trung bình và thấp. Điểm rủi ro của lượt thi là tổng điểm các cảnh báo chưa bị giám thị bác bỏ, giới hạn ở 100, giúp giám thị ưu tiên xem những thí sinh đáng ngờ nhất. Các sự kiện tức thời như rời tab, thoát toàn màn hình, mất camera và hai lần xác thực khuôn mặt thất bại liên tiếp được đưa thẳng vào danh sách cảnh báo mà không qua máy trạng thái.
+
+\textbf{Thiết kế để kiểm thử và tái sử dụng.} Risk engine chỉ nhận đầu vào là các đặc trưng đã suy diễn, không phụ thuộc mô hình cụ thể. Nhờ vậy engine được kiểm thử đơn vị bằng chuỗi quan sát tổng hợp, và cùng một mã nguồn được dùng cả trong hệ thống trực tuyến lẫn trong công cụ đánh giá offline. Khi chỉ có một camera, mức xác nhận tối đa là 1, nên engine tự động suy biến thành cách làm ``một ngưỡng thời gian'' truyền thống: đây chính là cấu hình đối chứng trong đánh giá.
+
+\subsection{Kết quả đạt được}
+Với video giả lập dùng trong kiểm thử tích hợp, hành vi vắng mặt được cảnh báo sau 3,0~s ở cấu hình hai camera so với 5,0~s ở cấu hình một camera, và hành vi người thứ hai sau 1,6~s so với 3,0~s. Kiểm thử đơn vị xác nhận rằng khi camera chính mất khuôn mặt nhưng camera phụ vẫn thấy người, hệ thống không cảnh báo vắng mặt trong 8 giây, trong khi cấu hình một camera cảnh báo sau 5 giây. Trên bộ dữ liệu thử nghiệm, \TODO{tổng hợp: F1 tăng từ ... lên ..., báo động nhầm giảm từ ... xuống ... lần/phút, độ trễ cảnh báo trung bình giảm ...; nêu một ví dụ cụ thể có ảnh bằng chứng cho trường hợp camera phụ phản bác thành công}.
+
+\section{Lịch chạy mô hình theo tần suất}
+\label{section:5.3}
+
+\subsection{Đặt vấn đề}
+Pipeline gồm năm mô hình chạy trên hai camera, và hệ thống phải chạy trên máy tính cá nhân không có GPU. Nếu chạy mọi mô hình trên mọi khung hình ở 8 khung mỗi giây cho hai camera, tổng thời gian tính toán vượt quá một giây cho mỗi giây video, khiến độ trễ tăng dần. Mặt khác, các hành vi cần phát hiện có thang thời gian khác nhau: điện thoại hay sách trên bàn tồn tại trong nhiều giây, trong khi tư thế đầu và cử chỉ tay thay đổi nhanh hơn.
+
+\subsection{Giải pháp}
+Thứ nhất, vòng xử lý chạy ở tần suất cố định (mặc định 5 vòng mỗi giây) độc lập với tốc độ khung hình đến; mỗi vòng chỉ xử lý khung hình mới nhất đã đồng bộ, các khung trung gian chỉ dùng cho đoạn video bằng chứng. Thứ hai, mỗi mô hình có chu kỳ riêng tính theo số vòng: YuNet, Face Landmarker và Hand Landmarker chạy mỗi vòng, YOLO chạy một lần sau mỗi ba vòng. Ở các vòng mô hình không chạy, kết quả lần chạy gần nhất được tái sử dụng nếu còn ``tươi'' (cách không quá 1,5~s); nếu quá cũ, ví dụ sau khi camera mất tín hiệu, mô hình được chạy lại ngay. Mỗi quan sát ghi lại vòng chạy gần nhất của từng mô hình để lịch được tính chính xác. Thứ ba, ảnh JPEG chỉ được giải mã một lần cho mỗi khung và dùng chung cho mọi mô hình; ảnh được giới hạn 640 điểm ảnh chiều rộng ngay từ phía client. Thứ tư, các mô hình được nạp một lần khi máy chủ khởi động, được ``làm nóng'' bằng một ảnh rỗng để tránh độ trễ lớn ở lần suy luận đầu, và dùng chung giữa các luồng xử lý của nhiều thí sinh với khóa riêng cho từng mô hình. Các thư viện OpenCV, MediaPipe và PyTorch giải phóng khóa GIL khi tính toán, nên luồng của các thí sinh khác nhau có thể chạy song song trên các nhân CPU khác nhau.
+
+Trong quá trình kiểm thử, phiên bản đầu của lịch chạy dùng điều kiện ``chạy nếu số vòng chia hết cho chu kỳ hoặc vòng trước không chạy'', dẫn đến YOLO thực tế chạy hai trên ba vòng. Lỗi được phát hiện nhờ bộ đếm thời gian của từng mô hình trong công cụ đánh giá và được sửa bằng cách lưu vòng chạy gần nhất; một ca kiểm thử đơn vị được bổ sung để kiểm tra số lần chạy.
+
+\subsection{Kết quả đạt được}
+Trên máy AMD Ryzen 7 5800H chỉ dùng CPU, một vòng xử lý đầy đủ cho hai camera mất trung bình khoảng 95~ms (p95 khoảng 131~ms), pipeline đạt khoảng 10 vòng mỗi giây khi chạy hết tốc độ, tức gấp đôi tần suất cấu hình. Sau khi sửa lịch, số lần chạy YOLO giảm từ 234 xuống 118 trên cùng một video 35 giây, và thông lượng tăng từ 8,9 lên 10,1 vòng mỗi giây. \TODO{cập nhật bằng số đo trên bộ dữ liệu thật và khi có nhiều thí sinh đồng thời}
+
+\section{Phương pháp đánh giá phát lại offline}
+\label{section:5.4}
+
+\subsection{Đặt vấn đề}
+Để chứng minh lợi ích của camera thứ hai, cần so sánh hai cấu hình trên \emph{cùng một} hành vi. Nếu đánh giá trực tuyến, mỗi lần chạy là một lần diễn khác nhau, không thể lặp lại. Nếu quay video bằng hai thiết bị riêng rồi chạy hai hệ thống khác nhau, kết quả còn phụ thuộc vào sai khác trong cài đặt. Ngoài ra, việc tinh chỉnh ngưỡng luật cần chạy lại nhiều lần, trong khi chạy lại các mô hình học sâu trên hàng chục phút video rất tốn thời gian.
+
+\subsection{Giải pháp}
+\textbf{Thu dữ liệu đã đồng bộ.} Khi giám thị bật chế độ ghi dữ liệu thô cho ca thi, máy chủ lưu mọi khung hình nhận được của cả hai camera cùng nhãn thời gian đã quy về đồng hồ máy chủ. Bộ dữ liệu vì vậy giữ nguyên điều kiện thực tế của đường truyền (độ phân giải, nén JPEG, khung hình bị bỏ) và đã được đồng bộ sẵn. Công cụ cũng hỗ trợ cặp video quay bằng ứng dụng camera thông thường, đồng bộ thủ công bằng một cái vỗ tay ở đầu video.
+
+\textbf{Tách pha trích xuất và pha suy luận luật.} Công cụ phát lại duyệt trục thời gian với bước $1/f$ (cùng tần suất với hệ thống trực tuyến), ghép khung hình gần nhất của mỗi camera, nén lại thành JPEG 640 điểm ảnh như phía client, và chạy đúng lớp \texttt{Analyzer} của hệ thống trên \emph{cả hai} camera. Chuỗi quan sát (chỉ gồm đặc trưng đã suy diễn) được lưu lại. Sau đó risk engine được chạy hai lần trên cùng chuỗi: một lần đánh dấu camera phụ là không khả dụng, một lần dùng cả hai. Như vậy khác biệt giữa hai cấu hình chỉ nằm ở phần kết hợp đa góc nhìn. Khi tinh chỉnh ngưỡng, chỉ cần chạy lại pha suy luận luật trên chuỗi quan sát đã lưu, mất vài giây thay vì vài chục phút.
+
+\textbf{So khớp mức sự kiện.} Cảnh báo được so khớp với nhãn cùng loại theo cửa sổ $[t_{\text{bắt đầu}}-1\text{ s},\ t_{\text{kết thúc}}+3\text{ s}]$, mỗi nhãn được ghép với tối đa một cảnh báo; các cảnh báo lặp lại trên một nhãn đã ghép được bỏ qua thay vì tính là báo nhầm. Công cụ tính precision, recall, F1 theo từng hành vi, tỷ lệ báo động nhầm theo phút, độ trễ cảnh báo, đồng thời ghi lại thời gian từng mô hình và mức sử dụng CPU, RAM trong khi chạy, rồi xuất trực tiếp các bảng LaTeX được nhúng vào Mục~\ref{section:4.6}.
+
+\subsection{Kết quả đạt được}
+Toàn bộ quy trình từ dữ liệu thô đến bảng trong báo cáo được tự động hóa bằng hai lệnh, bảo đảm số liệu có thể tái lập. \TODO{thời gian chạy pha trích xuất trên toàn bộ dữ liệu, thời gian chạy lại pha luật; quá trình tinh chỉnh ngưỡng đã thay đổi những gì}
+
+Chương này đã trình bày bốn giải pháp chính của đồ án. Cơ chế đồng bộ đồng hồ kiểu NTP kết hợp bộ đệm vòng cho phép ghép khung hình hai camera chính xác mà chỉ cần trình duyệt; risk engine với bằng chứng ba giá trị và ngưỡng thời gian theo mức xác nhận vừa tăng tốc phát hiện vừa giảm báo nhầm; lịch chạy theo tần suất giúp pipeline chạy thời gian thực trên CPU; và phương pháp phát lại offline cung cấp phép so sánh công bằng giữa một và hai camera. Chương tiếp theo tổng kết đồ án và nêu hướng phát triển.
+
+\end{document}

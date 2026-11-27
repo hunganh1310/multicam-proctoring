@@ -1,0 +1,40 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+\section{Cài đặt và chạy hệ thống}
+Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn được tổ chức thành thư mục \texttt{backend} (máy chủ, mô hình, công cụ đánh giá), \texttt{frontend} (giao diện) và \texttt{report} (quyển đồ án).
+
+\textbf{Chạy trực tiếp.} Tại thư mục \texttt{backend}: tạo môi trường ảo và cài thư viện theo \texttt{requirements.txt}; chạy \texttt{scripts/download\_models.py} để tải năm tệp mô hình (YuNet, SFace, Face Landmarker, Hand Landmarker, YOLO11n); chạy \texttt{python -m app.seed} để tạo tài khoản giám thị và ca thi mẫu. Tại thư mục \texttt{frontend}: chạy \texttt{npm install} và \texttt{npm run build}. Cuối cùng chạy \texttt{python run.py} tại \texttt{backend}; máy chủ tự sinh chứng chỉ HTTPS cho địa chỉ IP mạng cục bộ và in ra địa chỉ truy cập.
+
+\textbf{Chạy bằng Docker Compose.} Sao chép \texttt{.env.example} thành \texttt{.env}, điền \texttt{HOST\_LAN\_IP} là địa chỉ IP mạng cục bộ của máy, rồi chạy \texttt{docker compose up --build}.
+
+\textbf{Kết nối điện thoại.} Điện thoại phải cùng mạng Wi-Fi với máy chủ. Lần đầu mở đường dẫn trong mã QR, trình duyệt cảnh báo chứng chỉ tự ký; chọn tiếp tục truy cập. Nếu tường lửa của hệ điều hành hỏi, cho phép ứng dụng Python trên mạng riêng.
+
+\textbf{Các tham số cấu hình} được đặt qua biến môi trường có tiền tố \texttt{PROCTOR\_}, ví dụ \texttt{PROCTOR\_PIPELINE\_HZ} (số vòng xử lý mỗi giây), \texttt{PROCTOR\_YOLO\_EVERY} (chu kỳ chạy YOLO), \texttt{PROCTOR\_VERIFY\_INTERVAL\_S} (chu kỳ xác thực lại), \texttt{PROCTOR\_DEVICE} (\texttt{cpu} hoặc \texttt{cuda:0}). Ngưỡng thời gian của các luật nằm trong tệp \texttt{backend/app/risk/rules.py}.
+
+\section{Thu thập và gán nhãn dữ liệu thử nghiệm}
+Mỗi kịch bản thử nghiệm dài 2--5 phút, được quay đồng thời bằng webcam chính diện và điện thoại đặt bên hông. Cách thu được khuyến nghị là tạo một ca thi có bật ``Ghi toàn bộ khung hình'': máy chủ lưu mọi khung hình của hai camera kèm nhãn thời gian đã đồng bộ vào thư mục \texttt{data/recordings}. Người diễn lần lượt thực hiện các đoạn làm bài bình thường xen kẽ các hành vi trong Bảng~\ref{tab:kich_ban}, mỗi hành vi kéo dài khoảng 5--15 giây.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3.2cm}|p{10.6cm}|}
+\hline
+\textbf{Mã nhãn} & \textbf{Cách diễn} \\ \hline
+ABSENT & Đứng dậy rời khỏi khung hình 8 giây trở lên \\ \hline
+MULTI\_PERSON & Một người khác bước vào phía sau hoặc bên cạnh \\ \hline
+PHONE & Xem điện thoại trên bàn, trên đùi hoặc dưới bàn \\ \hline
+BOOK & Mở sách hoặc tờ giấy ghi chú trên bàn \\ \hline
+LOOK\_AWAY & Quay đầu sang trái, phải hoặc nhìn xuống 5 giây trở lên \\ \hline
+HAND\_NEAR\_FACE & Đưa tay lên tai như đang nghe, che miệng như đang nói \\ \hline
+HANDS\_OFF\_DESK & Đưa tay xuống dưới mép bàn 6 giây trở lên \\ \hline
+HOLDING\_OBJECT & Cầm điện thoại hoặc giấy trong tay \\ \hline
+(bình thường) & Cúi xuống viết nháp, chống cằm, uống nước, gãi đầu, nhìn lên suy nghĩ, ánh sáng thay đổi \\ \hline
+\end{tabular}
+\caption{Kịch bản hành vi khi quay dữ liệu thử nghiệm}
+\label{tab:kich_ban}
+\end{table}
+
+Nhãn được ghi vào tệp \texttt{labels.csv} gồm ba cột \texttt{type, start, end} (giây, tính từ khung hình đầu tiên của camera chính). Sau đó chạy \texttt{python -m eval.run\_offline <các thư mục kịch bản>} để phát lại và \texttt{python -m eval.evaluate eval/results --latex ../report/Bang} để sinh số liệu và các bảng trong Chương~4.
+
+\end{document}

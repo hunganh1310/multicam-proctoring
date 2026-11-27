@@ -1,0 +1,18 @@
+services:
+  proctor:
+    build: .
+    image: multicam-proctoring:latest
+    ports:
+      - "8443:8443"
+    environment:
+      # Container không tự biết IP LAN của máy host -> cần cho mã QR và chứng chỉ HTTPS
+      PROCTOR_HOST_LAN_IP: ${HOST_LAN_IP:?Hay dat HOST_LAN_IP trong file .env (IP LAN cua may, vd 192.168.1.10)}
+      PROCTOR_SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      PROCTOR_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-giamthi123}
+    volumes:
+      - proctor-data:/data
+      - ./backend/certs:/app/backend/certs
+    restart: unless-stopped
+
+volumes:
+  proctor-data:

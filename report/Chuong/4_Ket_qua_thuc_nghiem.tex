@@ -1,0 +1,409 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Chương 3 đã giới thiệu các mô hình và công nghệ được lựa chọn. Chương này trình bày cách ghép chúng thành một hệ thống hoàn chỉnh: thiết kế kiến trúc, thiết kế chi tiết giao diện, lớp và cơ sở dữ liệu; quá trình xây dựng; kiểm thử; triển khai; và cuối cùng là kết quả đánh giá thực nghiệm trên bộ video tự quay.
+
+\section{Thiết kế kiến trúc}
+\subsection{Lựa chọn kiến trúc phần mềm}
+Hệ thống theo mô hình \emph{khách--chủ} với máy chủ trung tâm. Phía khách gồm ba ứng dụng chạy trên trình duyệt và dùng chung một mã nguồn React: trang thí sinh, trang camera phụ trên điện thoại và trang giám thị. Phía máy chủ là một tiến trình FastAPI duy nhất, tổ chức theo \emph{kiến trúc phân tầng}: tầng giao tiếp (REST API và WebSocket), tầng dịch vụ (quản lý lượt thi, thu nhận và đồng bộ khung hình), tầng xử lý (pipeline thị giác máy tính và risk engine) và tầng dữ liệu (SQLite qua SQLAlchemy, hệ thống tệp cho bằng chứng).
+
+Đặc thù của bài toán là luồng dữ liệu video liên tục, cần xử lý theo thời gian thực và độc lập giữa các thí sinh. Vì vậy, tầng xử lý được thiết kế theo mô hình \emph{pipeline cho từng lượt thi}: mỗi lượt thi có một đối tượng \texttt{AttemptProcessor} sở hữu bộ đệm khung hình, bộ đồng bộ, risk engine và bộ ghi bằng chứng riêng, chạy trên một luồng nền. Các mô hình học sâu nặng được nạp một lần và dùng chung giữa các luồng. Giao tiếp giữa luồng xử lý và vòng lặp sự kiện bất đồng bộ của FastAPI thông qua một hàng đợi sự kiện, nhờ đó các phép suy luận không chặn việc nhận khung hình và gửi cảnh báo. Kiến trúc tổng thể được thể hiện trong Hình~\ref{fig:kien_truc}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, rounded corners, align=center, font=\small, minimum height=0.9cm, fill=white},
+  grp/.style={draw, dashed, rounded corners, inner sep=6pt},
+  >=Stealth]
+  % Clients
+  \node[blk, minimum width=3.0cm] (cand) at (0,4.2) {Trang thí sinh\\(webcam)};
+  \node[blk, minimum width=3.0cm] (phone) at (0,2.6) {Trang điện thoại\\(camera phụ)};
+  \node[blk, minimum width=3.0cm] (proc) at (0,0.2) {Trang giám thị};
+  % Server
+  \node[blk, minimum width=3.0cm] (ws) at (4.6,3.4) {WebSocket\\/ws/cam};
+  \node[blk, minimum width=3.0cm] (rest) at (4.6,1.6) {REST API\\/api/*};
+  \node[blk, minimum width=3.0cm] (wsp) at (4.6,0.0) {WebSocket\\/ws/proctor};
+  \node[blk, minimum width=3.3cm, fill=gray!10] (ap) at (9.0,3.4) {AttemptProcessor\\(mỗi lượt thi)};
+  \node[blk, minimum width=3.3cm] (cv) at (9.0,5.2) {Pipeline CV\\(dùng chung)};
+  \node[blk, minimum width=3.3cm] (svc) at (9.0,1.6) {ProctorService\\(hub sự kiện)};
+  \node[blk, minimum width=3.3cm] (db) at (9.0,-0.2) {SQLite + tệp\\bằng chứng};
+  \begin{scope}[on background layer]
+    \node[grp, fit=(ws)(rest)(wsp)(ap)(cv)(svc)(db), label={[font=\small]above:Máy chủ FastAPI}] {};
+  \end{scope}
+  \draw[->] (cand) -- node[above, font=\scriptsize, sloped]{JPEG + ts} (ws);
+  \draw[->] (phone) -- node[below, font=\scriptsize, sloped]{JPEG + ts} (ws);
+  \draw[<->] (cand.south east) -- (rest);
+  \draw[<->] (proc) -- (rest);
+  \draw[<-] (proc) -- node[below, font=\scriptsize]{cảnh báo, ảnh} (wsp);
+  \draw[->] (ws) -- (ap);
+  \draw[<->] (ap) -- (cv);
+  \draw[->] (ap) -- node[right, font=\scriptsize]{sự kiện} (svc);
+  \draw[->] (svc) -- (wsp);
+  \draw[->] (svc) -- (db);
+  \draw[->] (rest) -- (db);
+\end{tikzpicture}
+\caption{Kiến trúc tổng thể của hệ thống}
+\label{fig:kien_truc}
+\end{figure}
+
+\subsection{Thiết kế tổng quan}
+Mã nguồn máy chủ được chia thành các gói như Hình~\ref{fig:goi}. Các gói được xếp theo tầng: tầng trên chỉ phụ thuộc tầng dưới, không có phụ thuộc vòng.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  pkg/.style={draw, align=center, font=\small, minimum width=2.6cm, minimum height=0.8cm, fill=gray!8},
+  dep/.style={-{Stealth}, dashed},
+  node distance=0.6cm and 0.5cm]
+  \node[pkg] (routers) at (2.9,4.8) {routers};
+  \node[pkg] (service) at (1.4,3.2) {streaming.service};
+  \node[pkg] (processor) at (1.4,1.6) {streaming.processor};
+  \node[pkg] (risk) at (-1.6,0.0) {risk};
+  \node[pkg] (cv) at (1.4,0.0) {cv};
+  \node[pkg] (evidence) at (4.4,0.0) {evidence};
+  \node[pkg] (frames) at (1.4,-1.6) {streaming.frames/sync};
+  \node[pkg] (models) at (5.6,3.2) {models, db, auth};
+  \node[pkg] (config) at (5.6,-1.6) {config};
+  \draw[dep] (routers) -- (service);
+  \draw[dep] (routers) -- (models);
+  \draw[dep] (service) -- (processor);
+  \draw[dep] (service) -- (models);
+  \draw[dep] (processor) -- (risk);
+  \draw[dep] (processor) -- (cv);
+  \draw[dep] (processor) -- (evidence);
+  \draw[dep] (cv) -- (frames);
+  \draw[dep] (risk) -- (frames);
+  \draw[dep] (evidence) -- (frames);
+  \draw[dep] (models) -- (config);
+  \draw[dep] (evidence) -- (config);
+\end{tikzpicture}
+\caption{Biểu đồ phụ thuộc gói phía máy chủ}
+\label{fig:goi}
+\end{figure}
+
+Gói \texttt{routers} chứa các điểm cuối REST cho thí sinh, giám thị, hệ thống và hai điểm cuối WebSocket. Gói \texttt{streaming.service} là hub trung tâm, quản lý các bộ xử lý lượt thi và các kết nối của giám thị. Gói \texttt{streaming.processor} điều phối một vòng xử lý: lấy khung hình đã đồng bộ, gọi \texttt{cv}, cập nhật \texttt{risk} và gọi \texttt{evidence} khi có cảnh báo. Gói \texttt{cv} bọc các mô hình và suy diễn đặc trưng hành vi; gói \texttt{risk} chứa luật và risk engine, hoàn toàn không phụ thuộc mô hình cụ thể nên có thể kiểm thử độc lập; gói \texttt{evidence} lưu ảnh, đoạn video và dữ liệu thô. Gói \texttt{streaming.frames/sync} định nghĩa khung hình, bộ đệm vòng và bộ đồng bộ. Ngoài ra, gói \texttt{eval} (không vẽ) dùng lại \texttt{cv} và \texttt{risk} để phát lại offline.
+
+\subsection{Thiết kế chi tiết gói}
+Hình~\ref{fig:lop_xu_ly} thể hiện các lớp chính trong nhóm gói xử lý. \texttt{AttemptProcessor} hợp thành (composition) từ hai \texttt{RingBuffer} (một cho mỗi camera), một \texttt{FrameSynchronizer}, một \texttt{RiskEngine} và một \texttt{EvidenceRecorder}; nó kết hợp (association) với một \texttt{Analyzer} dùng chung. \texttt{Analyzer} kết tập (aggregation) bốn bộ phân tích: \texttt{FaceAnalyzer}, \texttt{HeadPoseEstimator}, \texttt{HandDetector}, \texttt{ObjectDetector}. \texttt{RiskEngine} sử dụng danh sách \texttt{Rule}, mỗi luật tham chiếu một hàm bằng chứng; kết quả là các đối tượng \texttt{Alert}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  cls/.style={draw, font=\small\ttfamily, minimum width=2.8cm, minimum height=0.7cm, fill=white},
+  comp/.style={{Diamond[fill=black]}-, thick},
+  aggr/.style={{Diamond[open]}-, thick},
+  assoc/.style={-{Stealth}},
+  use/.style={-{Stealth}, dashed}]
+  \node[cls] (ap) at (0,0) {AttemptProcessor};
+  \node[cls] (rb) at (-4.6,1.4) {RingBuffer};
+  \node[cls] (fs) at (-4.6,0) {FrameSynchronizer};
+  \node[cls] (re) at (0,-2.0) {RiskEngine};
+  \node[cls] (er) at (-4.6,-1.4) {EvidenceRecorder};
+  \node[cls] (an) at (4.6,0) {Analyzer};
+  \node[cls] (fa) at (2.6,2.2) {FaceAnalyzer};
+  \node[cls] (hp) at (6.8,2.2) {HeadPoseEstimator};
+  \node[cls] (hd) at (2.6,-2.2) {HandDetector};
+  \node[cls] (od) at (6.8,-2.2) {ObjectDetector};
+  \node[cls] (ru) at (-2.6,-3.6) {Rule};
+  \node[cls] (al) at (2.6,-3.6) {Alert};
+  \draw[comp] (ap) -- node[above, font=\scriptsize]{2} (rb);
+  \draw[comp] (ap) -- (fs);
+  \draw[comp] (ap) -- (re);
+  \draw[comp] (ap) -- (er);
+  \draw[assoc] (ap) -- (an);
+  \draw[use] (fs) -- (rb);
+  \draw[aggr] (an) -- (fa);
+  \draw[aggr] (an) -- (hp);
+  \draw[aggr] (an) -- (hd);
+  \draw[aggr] (an) -- (od);
+  \draw[aggr] (re) -- node[left, font=\scriptsize]{*} (ru);
+  \draw[use] (re) -- (al);
+\end{tikzpicture}
+\caption{Thiết kế các lớp chính của tầng xử lý}
+\label{fig:lop_xu_ly}
+\end{figure}
+
+\section{Thiết kế chi tiết}
+\subsection{Thiết kế giao diện}
+Giao diện hướng tới màn hình máy tính có độ phân giải từ 1366$\times$768 trở lên cho thí sinh và giám thị, và màn hình điện thoại dọc từ 360 điểm ảnh chiều rộng cho trang camera phụ. Giao diện tự chuyển sang tông tối theo thiết lập của hệ điều hành. Các quy ước chung gồm: nút hành động chính màu xanh, nút hành động nguy hiểm (nộp bài, xác nhận gian lận) màu đỏ, nút phụ dạng viền; thông báo lỗi màu đỏ ngay dưới khu vực liên quan, thông báo thành công màu xanh lá; mức độ nghiêm trọng của sự kiện được mã hóa nhất quán bằng màu (cao: đỏ, trung bình: cam, thấp: xanh dương), sự kiện được xác nhận từ hai góc có nhãn tím ``2 góc''; điểm rủi ro hiển thị bằng số lớn với màu theo ngưỡng 20 và 50.
+
+Bố cục các màn hình chính như sau. Màn hình kiểm tra trước giờ thi chia hai cột: bên trái là webcam và nút xác thực, bên phải là mã QR và trạng thái điện thoại; phía trên có thanh ba bước. Màn hình làm bài gồm danh sách câu hỏi bên trái và cột cố định bên phải chứa đồng hồ đếm ngược, tiến độ và ảnh webcam thu nhỏ. Màn hình giám sát gồm lưới ô thí sinh, mỗi ô có hai ảnh trực tiếp và điểm rủi ro, cùng luồng cảnh báo dọc bên phải. Màn hình chi tiết lượt thi gồm khu vực trực tiếp, khu vực bằng chứng có trình phát đoạn video, và dòng thời gian sự kiện.
+
+\subsection{Thiết kế lớp}
+Bảng~\ref{tab:lop_ap} và Bảng~\ref{tab:lop_re} mô tả hai lớp chủ đạo. Thiết kế chi tiết của \texttt{FrameSynchronizer} và \texttt{Analyzer} được trình bày ở Chương~5.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{4.6cm}|p{9.4cm}|}
+\hline
+\multicolumn{2}{|l|}{\textbf{AttemptProcessor} -- bộ xử lý một lượt thi} \\ \hline
+\texttt{buffers: dict[str, RingBuffer]} & Bộ đệm vòng 12 giây cho camera \texttt{main} và \texttt{side} \\ \hline
+\texttt{sync: FrameSynchronizer} & Ghép khung hình theo nhãn thời gian \\ \hline
+\texttt{engine: RiskEngine} & Máy trạng thái các luật hành vi \\ \hline
+\texttt{active: bool}, \texttt{connected} & Đang làm bài; trạng thái kết nối từng camera \\ \hline
+\texttt{push\_frame(frame)} & Đưa khung hình vào bộ đệm (gọi từ WebSocket) \\ \hline
+\texttt{step(now)} & Một vòng: đồng bộ, phân tích, cập nhật luật, kiểm tra mất camera \\ \hline
+\texttt{\_on\_alert(alert)} & Lưu ảnh, ghi CSDL, phát cảnh báo, hẹn giờ cắt đoạn video \\ \hline
+\texttt{status()} & FPS, độ lệch đồng bộ, độ trễ, luật đang kích hoạt \\ \hline
+\end{tabular}
+\caption{Lớp AttemptProcessor}
+\label{tab:lop_ap}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{4.6cm}|p{9.4cm}|}
+\hline
+\multicolumn{2}{|l|}{\textbf{RiskEngine} -- kết hợp hai góc nhìn và chấm điểm rủi ro} \\ \hline
+\texttt{rules: list[Rule]} & Tám luật hành vi với ngưỡng $t_{\text{multi}}, t_{\text{single}}, t_{\text{contested}}$ \\ \hline
+\texttt{tracks: dict[str, \_Track]} & Trạng thái theo thời gian của từng luật \\ \hline
+\texttt{ctx: Context} & Tư thế đầu chuẩn và các ngưỡng góc \\ \hline
+\texttt{update(ts, obs) -> list[Alert]} & Cập nhật với quan sát tại thời điểm \texttt{ts} \\ \hline
+\texttt{verification(ts, sim)} & Xử lý kết quả xác thực định kỳ \\ \hline
+\texttt{instant(type, ts)} & Sự kiện tức thời (rời tab, mất camera) \\ \hline
+\texttt{flush()} & Đóng các giai đoạn đang mở khi kết thúc \\ \hline
+\texttt{risk\_score(alerts)} & Tổng điểm các sự kiện, tối đa 100 \\ \hline
+\end{tabular}
+\caption{Lớp RiskEngine}
+\label{tab:lop_re}
+\end{table}
+
+Hình~\ref{fig:tuan_tu} là biểu đồ trình tự của luồng quan trọng nhất: từ khi hai camera gửi khung hình đến khi giám thị nhận cảnh báo kèm bằng chứng.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\small, >=Stealth]
+  \foreach \px/\nm/\lab in {0/c/Webcam, 2.2/p/Điện thoại, 4.6/w/{WS /ws/cam}, 7.2/a/AttemptProcessor, 9.9/s/ProctorService, 12.4/g/Giám thị} {
+    \node[draw, fill=gray!10, minimum width=1.9cm, align=center] (\nm) at (\px,0) {\lab};
+    \draw[dashed, gray] (\px,-0.4) -- (\px,-8.4);
+  }
+  \draw[->] (0,-0.9) -- node[above, font=\scriptsize]{ping/pong ($\theta$)} (4.6,-0.9);
+  \draw[->] (0,-1.6) -- node[above, font=\scriptsize]{JPEG, $t$+$\theta$} (4.6,-1.6);
+  \draw[->] (2.2,-2.2) -- node[above, font=\scriptsize, pos=0.4]{JPEG, $t'$+$\theta'$} (4.6,-2.2);
+  \draw[->] (4.6,-2.8) -- node[above, font=\scriptsize]{push\_frame} (7.2,-2.8);
+  \draw[->] (7.2,-3.5) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize, align=left]{step(): đồng bộ,\\phân tích CV,\\cập nhật luật} -- ++(-0.6,0);
+  \draw[->] (7.2,-5.0) -- node[above, font=\scriptsize]{alert} (9.9,-5.0);
+  \draw[->] (9.9,-5.6) -- node[above, font=\scriptsize]{cảnh báo + ảnh} (12.4,-5.6);
+  \draw[->] (7.2,-6.4) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize]{sau 3 s: cắt clip} -- ++(-0.6,0);
+  \draw[->] (7.2,-7.6) -- node[above, font=\scriptsize]{evidence} (9.9,-7.6);
+  \draw[->] (9.9,-8.1) -- node[above, font=\scriptsize]{clip sẵn sàng} (12.4,-8.1);
+\end{tikzpicture}
+\caption{Biểu đồ trình tự: từ khung hình đến cảnh báo}
+\label{fig:tuan_tu}
+\end{figure}
+
+\subsection{Thiết kế cơ sở dữ liệu}
+Hình~\ref{fig:erd} là biểu đồ thực thể liên kết. Một \emph{giám thị} (bảng \texttt{users}, vai trò \texttt{proctor}) tạo nhiều \emph{ca thi}; mỗi ca thi có nhiều \emph{câu hỏi} và được gán nhiều \emph{thí sinh} qua bảng trung gian \texttt{exam\_candidates}. Mỗi cặp ca thi--thí sinh có tối đa một \emph{lượt thi} (\texttt{attempts}); lượt thi có nhiều \emph{câu trả lời} và nhiều \emph{sự kiện}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  ent/.style={draw, rectangle split, rectangle split parts=2, font=\scriptsize, align=left, rectangle split part fill={gray!20,white}, text width=3.3cm},
+  rel/.style={-, thick}]
+  \node[ent] (u) at (0,0) {\textbf{users}\nodepart{second}id, username, password\_hash\\full\_name, role\\face\_embedding, face\_image};
+  \node[ent] (e) at (5,1.6) {\textbf{exams}\nodepart{second}id, title, duration\_min\\require\_side\_camera\\record\_raw, created\_by};
+  \node[ent] (q) at (10,1.6) {\textbf{questions}\nodepart{second}id, exam\_id, order\\text, options, correct\_index};
+  \node[ent] (ec) at (5,-1.2) {\textbf{exam\_candidates}\nodepart{second}id, exam\_id, user\_id};
+  \node[ent] (a) at (5,-4.0) {\textbf{attempts}\nodepart{second}id, exam\_id, user\_id\\status, phone\_token\\verified, desk\_line\\score, risk\_score};
+  \node[ent] (an) at (0,-4.0) {\textbf{answers}\nodepart{second}id, attempt\_id\\question\_id, choice};
+  \node[ent] (ev) at (10,-4.0) {\textbf{events}\nodepart{second}id, attempt\_id, type\\severity, score, start\_ts\\end\_ts, alert\_ts, cameras\\confirmed\_multi\_view\\evidence\_image/clip\\status, review\_note};
+  \draw[rel] (u) -- node[above, font=\scriptsize]{1 -- n} (e);
+  \draw[rel] (e) -- node[above, font=\scriptsize]{1 -- n} (q);
+  \draw[rel] (e) -- node[right, font=\scriptsize]{1 -- n} (ec);
+  \draw[rel] (u) -- node[below, font=\scriptsize]{1 -- n} (ec);
+  \draw[rel] (ec) -- node[right, font=\scriptsize]{1 -- 0..1} (a);
+  \draw[rel] (a) -- node[above, font=\scriptsize]{1 -- n} (an);
+  \draw[rel] (a) -- node[above, font=\scriptsize]{1 -- n} (ev);
+\end{tikzpicture}
+\caption{Biểu đồ thực thể liên kết}
+\label{fig:erd}
+\end{figure}
+
+Một số quyết định thiết kế đáng chú ý: véc-tơ đặc trưng khuôn mặt tham chiếu lưu trực tiếp dạng nhị phân 512 byte trong bảng \texttt{users} để không phải tính lại; \texttt{phone\_token} là chuỗi ngẫu nhiên 192 bit sinh cho từng lượt thi, dùng để xác thực điện thoại thay cho mật khẩu; thứ tự câu hỏi được lưu theo lượt thi để hỗ trợ xáo trộn; các trường nhãn thời gian của sự kiện lưu dạng số thực (giây kể từ epoch theo đồng hồ máy chủ) để so khớp trực tiếp với nhãn thời gian khung hình; danh sách camera và chi tiết bằng chứng lưu dạng JSON. Ràng buộc duy nhất trên cặp (\texttt{exam\_id}, \texttt{user\_id}) bảo đảm mỗi thí sinh chỉ có một lượt thi trong một ca. Ảnh và đoạn video bằng chứng nằm trong thư mục \texttt{data/evidence/attempt\_<id>/}, CSDL chỉ lưu đường dẫn tương đối.
+
+\section{Xây dựng ứng dụng}
+\subsection{Thư viện và công cụ sử dụng}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{4.3cm}|p{4.6cm}|p{5.0cm}|}
+\hline
+\textbf{Mục đích} & \textbf{Công cụ / phiên bản} & \textbf{Địa chỉ} \\ \hline
+Ngôn ngữ máy chủ & Python 3.11.15 & python.org \\ \hline
+Web framework & FastAPI 0.165, Uvicorn 0.54 & fastapi.tiangolo.com \\ \hline
+ORM, CSDL & SQLAlchemy 2.1, SQLite 3 & sqlalchemy.org \\ \hline
+Xử lý ảnh, YuNet, SFace & OpenCV 4.11 & opencv.org \\ \hline
+Face/Hand Landmarker & MediaPipe 1.2.3 & ai.google.dev/edge/mediapipe \\ \hline
+Phát hiện vật thể & Ultralytics 8.4, PyTorch 2.15 (CPU) & docs.ultralytics.com \\ \hline
+Xác thực & PyJWT 2.15 & pyjwt.readthedocs.io \\ \hline
+Đo tài nguyên & psutil 7.2 & github.com/giampaolo/psutil \\ \hline
+Giao diện & React 18.3, React Router 6.28, TypeScript 5.6 & react.dev \\ \hline
+Đóng gói giao diện & Vite 5.4, Node.js 24 & vitejs.dev \\ \hline
+Sinh mã QR & qrcode 1.5 & npmjs.com/package/qrcode \\ \hline
+Kiểm thử & pytest 8, httpx & pytest.org \\ \hline
+Quản lý môi trường & uv & docs.astral.sh/uv \\ \hline
+Đóng gói, triển khai & Docker, Docker Compose & docs.docker.com \\ \hline
+IDE & Visual Studio Code & code.visualstudio.com \\ \hline
+\end{tabular}
+\caption{Danh sách thư viện và công cụ sử dụng}
+\label{table:cong_cu}
+\end{table}
+
+\subsection{Kết quả đạt được}
+Sản phẩm của đồ án gồm: (i) mã nguồn máy chủ Python gồm ứng dụng web, pipeline thị giác máy tính, risk engine và bộ ghi bằng chứng; (ii) mã nguồn giao diện React gồm ba ứng dụng cho thí sinh, điện thoại và giám thị; (iii) bộ công cụ đánh giá gồm phát lại offline, chấm điểm và sinh bảng LaTeX; (iv) các tập lệnh tiện ích: tải mô hình, sinh chứng chỉ HTTPS, thí sinh giả lập phát video qua WebSocket và tinh chỉnh YOLO; (v) tệp Dockerfile và Docker Compose; và (vi) bộ video thử nghiệm có gán nhãn. Bảng~\ref{tab:thong_ke} thống kê quy mô mã nguồn.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|l|r|}
+\hline
+\textbf{Chỉ số} & \textbf{Giá trị} \\ \hline
+Số tệp Python / số dòng & 45 / khoảng 4.100 \\ \hline
+\quad trong đó ứng dụng máy chủ (\texttt{app}) & khoảng 3.100 dòng \\ \hline
+\quad công cụ đánh giá và tập lệnh & khoảng 800 dòng \\ \hline
+\quad kiểm thử đơn vị & 16 ca kiểm thử \\ \hline
+Số tệp TypeScript/CSS / số dòng & 18 / khoảng 1.400 \\ \hline
+Số lớp Python & 56 \\ \hline
+Số điểm cuối REST / WebSocket & 34 / 2 \\ \hline
+Kích thước giao diện sau khi build & 237 KB (76 KB nén gzip) \\ \hline
+Kích thước các mô hình & 54 MB \\ \hline
+\end{tabular}
+\caption{Thống kê mã nguồn}
+\label{tab:thong_ke}
+\end{table}
+
+\subsection{Minh họa các chức năng chính}
+Hình~\ref{fig:ui_precheck} là màn hình kiểm tra trước giờ thi. Thí sinh thấy hình webcam của mình, các chỉ số kết nối (số khung hình mỗi giây, độ lệch đồng hồ, thời gian khứ hồi), nút xác thực khuôn mặt và mã QR cho điện thoại. Thanh ba bước phía trên chuyển sang màu xanh khi từng điều kiện được thỏa mãn.
+
+\begin{figure}[H]
+\centering
+\hinh{ui_precheck.png}{Màn hình kiểm tra trước giờ thi}
+\caption{Màn hình kiểm tra trước giờ thi}
+\label{fig:ui_precheck}
+\end{figure}
+
+Hình~\ref{fig:ui_phone} là trang camera phụ trên điện thoại. Thí sinh chạm vào ảnh để đặt đường mép bàn màu vàng; tay xuống dưới đường này bị coi là ở dưới gầm bàn.
+
+\begin{figure}[H]
+\centering
+\hinh[0.4\textwidth]{ui_phone.png}{Trang camera phụ trên điện thoại}
+\caption{Trang camera phụ trên điện thoại}
+\label{fig:ui_phone}
+\end{figure}
+
+Hình~\ref{fig:ui_monitor} là màn hình giám sát một ca thi. Mỗi ô thể hiện hai ảnh trực tiếp, điểm rủi ro và các luật đang kích hoạt của một thí sinh; luồng cảnh báo bên phải hiển thị ảnh chú thích của từng cảnh báo.
+
+\begin{figure}[H]
+\centering
+\hinh{ui_monitor.png}{Màn hình giám sát ca thi}
+\caption{Màn hình giám sát ca thi}
+\label{fig:ui_monitor}
+\end{figure}
+
+Hình~\ref{fig:ui_attempt} là màn hình chi tiết một lượt thi. Khu vực bằng chứng phát lại đoạn video ghép hai camera quanh thời điểm sự kiện; nhãn ``Xác nhận 2 góc'' cho biết sự kiện được cả hai camera xác nhận. Giám thị xác nhận hoặc bác bỏ, và điểm rủi ro được tính lại ngay.
+
+\begin{figure}[H]
+\centering
+\hinh{ui_attempt.png}{Màn hình chi tiết lượt thi và bằng chứng}
+\caption{Màn hình chi tiết lượt thi và bằng chứng}
+\label{fig:ui_attempt}
+\end{figure}
+
+\section{Kiểm thử}
+Hệ thống được kiểm thử ở ba mức. \textbf{Kiểm thử đơn vị} dùng pytest cho các thành phần không phụ thuộc mô hình: đóng gói và giải mã gói khung hình, bộ đệm vòng (cửa sổ thời gian, khung đến trễ), bộ đồng bộ (ghép trong ngưỡng dung sai, không ghép khi vượt ngưỡng), ước lượng độ lệch đồng hồ, risk engine (mức xác nhận, ngưỡng thời gian theo từng mức, phản bác, dung sai chập chờn, xác thực định kỳ), lịch chạy mô hình theo tần suất và thuật toán so khớp sự kiện của công cụ đánh giá. Các ca kiểm thử risk engine được thiết kế theo kỹ thuật \emph{phân lớp tương đương} và \emph{giá trị biên} trên thời lượng hành vi. \textbf{Kiểm thử tích hợp} dùng tập lệnh thí sinh giả lập phát hai tệp video qua WebSocket thật tới máy chủ, kiểm tra toàn bộ luồng đăng nhập, xác thực khuôn mặt, kết nối camera, bắt đầu thi, phát cảnh báo, lưu ảnh, đoạn video và nộp bài. \textbf{Kiểm thử hệ thống} thủ công trên trình duyệt máy tính và điện thoại thật theo các kịch bản của Bảng~\ref{tab:kiem_thu}.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{0.6cm}|p{5.2cm}|p{5.2cm}|p{1.6cm}|}
+\hline
+\textbf{STT} & \textbf{Kịch bản} & \textbf{Kết quả mong đợi} & \textbf{Kết quả} \\ \hline
+1 & Xác thực khuôn mặt với đúng người & Thành công, hiển thị độ tương đồng & Đạt \\ \hline
+2 & Xác thực khi không có mặt trong khung hình & Báo không thấy khuôn mặt & Đạt \\ \hline
+3 & Bắt đầu thi khi chưa kết nối điện thoại (ca thi bắt buộc) & Từ chối, báo chưa kết nối camera phụ & Đạt \\ \hline
+4 & Điện thoại dùng mã QR sai & WebSocket bị đóng với mã 4401 & Đạt \\ \hline
+5 & Phát video: rời khỏi khung hình 8 s ở cả hai camera & Cảnh báo vắng mặt, xác nhận 2 góc, kèm ảnh và clip & Đạt \\ \hline
+6 & Phát video: hai người xuất hiện 6 s & Cảnh báo người thứ hai sau khoảng 1,6 s & Đạt \\ \hline
+7 & Mất mặt ở camera chính nhưng camera phụ vẫn thấy người & Không cảnh báo vắng mặt trước 15 s & Đạt (kiểm thử đơn vị) \\ \hline
+8 & Giám thị bác bỏ một cảnh báo & Điểm rủi ro giảm tương ứng & Đạt \\ \hline
+9 & Ngắt kết nối điện thoại giữa giờ thi & Sự kiện mất camera, giám sát tiếp với 1 camera & \TODO{} \\ \hline
+10 & Tải lại trang khi đang làm bài & Giữ nguyên đáp án và thời gian còn lại & \TODO{} \\ \hline
+11 & Hết giờ làm bài & Tự động nộp bài và chấm điểm & \TODO{} \\ \hline
+\end{tabular}
+\caption{Một số trường hợp kiểm thử hệ thống}
+\label{tab:kiem_thu}
+\end{table}
+
+Toàn bộ 16 ca kiểm thử đơn vị đều đạt. Trong quá trình kiểm thử tích hợp đã phát hiện và sửa hai lỗi: lịch chạy mô hình khiến YOLO chạy hai trên ba vòng thay vì một trên ba vòng, và tập lệnh giả lập gọi bắt đầu thi trước khi WebSocket kết nối xong. \TODO{bổ sung kết quả các ca 9--11 sau khi kiểm thử trên điện thoại thật}
+
+\section{Triển khai}
+Hệ thống được triển khai thử nghiệm trên một máy tính xách tay đóng vai trò máy chủ (AMD Ryzen 7 5800H 8 nhân 16 luồng, 16 GB RAM, Windows 11, không dùng GPU cho suy luận). Máy chủ phục vụ cả API và giao diện đã biên dịch trên cổng 8443 qua HTTPS với chứng chỉ tự ký chứa địa chỉ IP trong mạng cục bộ. Máy tính của thí sinh và điện thoại kết nối cùng mạng Wi-Fi; giám thị truy cập từ trình duyệt bất kỳ trong mạng. Hệ thống có thể chạy trực tiếp bằng Python hoặc bằng Docker Compose với một dịch vụ duy nhất và một volume lưu CSDL, bằng chứng. \TODO{bổ sung số thí sinh đồng thời đã thử, mức sử dụng CPU/RAM, ảnh chụp mô hình triển khai thực tế}
+
+\section{Đánh giá thực nghiệm}
+\label{section:4.6}
+\subsection{Bộ dữ liệu thử nghiệm}
+Do không có bộ dữ liệu công khai nào gồm video đồng bộ từ webcam và camera bên hông trong bối cảnh thi trực tuyến, đồ án tự xây dựng bộ video theo kịch bản. Mỗi kịch bản dài 2--5 phút, gồm cả các đoạn làm bài bình thường có hành vi dễ gây nhầm (cúi xuống viết nháp, chống cằm, uống nước, nhìn lên suy nghĩ) và các đoạn diễn tám loại hành vi gian lận. Video được thu bằng chính hệ thống ở chế độ ghi dữ liệu thô, nên hai luồng đã được đồng bộ theo đồng hồ máy chủ. Thời điểm bắt đầu và kết thúc của từng hành vi được gán nhãn thủ công. Quy trình chi tiết được trình bày trong Phụ lục~B.
+
+\TODO{Bảng mô tả bộ dữ liệu: số kịch bản, tổng thời lượng, số người diễn, số bối cảnh/điều kiện ánh sáng, số đoạn hành vi theo từng loại}
+
+\subsection{Phương pháp đánh giá}
+Mỗi kịch bản được phát lại qua đúng pipeline của hệ thống ở tần suất 5 vòng mỗi giây. Pipeline thị giác máy tính chỉ chạy một lần trên cả hai camera; sau đó risk engine được chạy hai lần trên cùng chuỗi quan sát: lần thứ nhất chỉ dùng camera chính (mô phỏng hệ thống một webcam), lần thứ hai dùng cả hai camera. Nhờ vậy, khác biệt giữa hai cấu hình chỉ đến từ phần kết hợp đa góc nhìn. Một cảnh báo được tính là đúng nếu thời điểm phát nằm trong khoảng từ 1 giây trước khi hành vi bắt đầu đến 3 giây sau khi hành vi kết thúc; các cảnh báo lặp lại trên cùng một đoạn hành vi không bị tính là báo động nhầm. Chi tiết phương pháp được trình bày ở Mục~\ref{section:5.4}.
+
+\subsection{Kết quả độ chính xác}
+Bảng~\ref{tab:prf} trình bày precision, recall và F1 theo từng loại hành vi cho hai cấu hình.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{4.2cm}|c|ccc|ccc|}
+\hline
+\multirow{2}{*}{\textbf{Hành vi}} & \multirow{2}{*}{\textbf{Số nhãn}} & \multicolumn{3}{c|}{\textbf{1 camera}} & \multicolumn{3}{c|}{\textbf{2 camera}} \\
+ & & P (\%) & R (\%) & F1 (\%) & P (\%) & R (\%) & F1 (\%) \\ \hline
+\bang{ket_qua_prf.tex}
+\hline
+\end{tabular}
+\caption{Precision, recall, F1 theo từng hành vi: 1 camera và 2 camera}
+\label{tab:prf}
+\end{table}
+
+\TODO{Phân tích: hành vi nào cải thiện rõ nhờ camera phụ (dự kiến: tay dưới gầm bàn, điện thoại dưới bàn, người thứ hai đứng phía sau); hành vi nào không đổi (xác thực danh tính, quay đầu); nguyên nhân các trường hợp bỏ sót và báo nhầm còn lại kèm ảnh minh họa}
+
+\subsection{Tỷ lệ báo động nhầm và độ trễ cảnh báo}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Cấu hình} & \textbf{Số báo động nhầm} & \textbf{Báo nhầm / phút} & \textbf{Độ trễ cảnh báo TB (s)} \\ \hline
+\bang{ket_qua_fa.tex}
+\hline
+\end{tabular}
+\caption{Báo động nhầm và độ trễ cảnh báo của hai cấu hình}
+\label{tab:fa}
+\end{table}
+
+\TODO{Phân tích: mức giảm báo động nhầm; cơ chế phản bác của camera phụ hoạt động ở những tình huống nào (cúi xuống viết nhưng tay vẫn trên bàn, mất mặt ở webcam nhưng camera phụ vẫn thấy người); độ trễ giảm nhờ ngưỡng t\_multi}
+
+\subsection{Hiệu năng}
+Bảng~\ref{tab:hieu_nang} trình bày thời gian xử lý của từng mô hình trên CPU. \TODO{cập nhật số liệu trên bộ dữ liệu thật}. Trong phép đo sơ bộ trên video giả lập, một vòng xử lý đầy đủ cho hai camera mất trung bình khoảng 95~ms, pipeline đạt khoảng 10 vòng mỗi giây khi chạy hết tốc độ, tức gấp đôi tần suất 5 vòng mỗi giây được cấu hình, với mức sử dụng CPU trung bình khoảng 48\% và bộ nhớ tối đa khoảng 650~MB.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Module} & \textbf{Trung bình (ms)} & \textbf{p95 (ms)} \\ \hline
+\bang{hieu_nang_module.tex}
+\hline
+\end{tabular}
+\caption{Thời gian xử lý của từng module trên CPU (ảnh 640 điểm ảnh)}
+\label{tab:hieu_nang}
+\end{table}
+
+\TODO{Bổ sung: FPS nhận được từ mỗi camera khi chạy trực tuyến, độ lệch đồng bộ trung bình giữa hai camera, độ trễ từ lúc chụp đến lúc phân tích, CPU/RAM khi có 1, 2, 4 thí sinh đồng thời}
+
+Chương này đã trình bày kiến trúc phân tầng với pipeline riêng cho từng lượt thi, thiết kế chi tiết giao diện, lớp và cơ sở dữ liệu, sản phẩm đã xây dựng cùng kết quả kiểm thử, triển khai và đánh giá thực nghiệm. Các giải pháp kỹ thuật cốt lõi giúp hệ thống đạt được các kết quả này, bao gồm cơ chế đồng bộ đa camera, risk engine kết hợp hai góc nhìn, lịch chạy mô hình theo tần suất và phương pháp đánh giá phát lại offline, được trình bày chi tiết trong chương tiếp theo.
+
+\end{document}
