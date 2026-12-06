@@ -10,11 +10,14 @@ from ..streaming.sync import MAIN
 from .rules import (
     INSTANT_LABELS,
     MULTI_VIEW_BONUS,
+    PATTERN_LABELS,
     RULES,
     SEVERITY_WEIGHT,
     Context,
     Evidence,
     Rule,
+    gaze_angles,
+    gaze_delta,
 )
 
 
@@ -59,6 +62,43 @@ class _Track:
     level: float = 0.0
 
 
+class GlanceCounter:
+    """Đếm số lần "liếc" (hướng nhìn tổng hợp lệch khỏi tư thế chuẩn trong thời gian ngắn rồi
+    quay về) trong cửa sổ trượt. Lệch dài hơn glance_max_s không tính (đã có LOOK_AWAY/LOOK_DOWN).
+    Không thấy mặt giữa chừng -> huỷ lần lệch đang theo dõi (không biết, không đếm).
+    Chỉ xét trái/phải/xuống; nhìn lên (suy nghĩ) không tính.
+    """
+
+    def __init__(self) -> None:
+        self.dev_start: float | None = None
+        self.dev_last: float | None = None
+        self.glances: list[float] = []
+        self.last_alert_ts: float | None = None
+
+    def update(self, ts: float, delta: tuple[float, float] | None, ctx: Context) -> tuple[int, float] | None:
+        """Khi vừa đạt ngưỡng: trả về (số lần liếc, thời điểm lần liếc đầu) rồi xoá danh sách; ngược lại None."""
+        if delta is None:
+            self.dev_start = self.dev_last = None
+            return None
+        dy, dp = delta
+        deviated = abs(dy) > ctx.glance_yaw_thr or dp < -ctx.glance_down_thr
+        if deviated:
+            if self.dev_start is None:
+                self.dev_start = ts
+            self.dev_last = ts
+        elif self.dev_start is not None:
+            dur = (self.dev_last or self.dev_start) - self.dev_start
+            if ctx.glance_min_s <= dur <= ctx.glance_max_s:
+                self.glances.append(self.dev_start)
+            self.dev_start = self.dev_last = None
+        self.glances = [t for t in self.glances if ts - t <= ctx.glance_window_s]
+        if len(self.glances) >= ctx.glance_count:
+            out = (len(self.glances), self.glances[0])
+            self.glances = []
+            return out
+        return None
+
+
 class RiskEngine:
     def __init__(
         self,
@@ -81,6 +121,7 @@ class RiskEngine:
         self._verify_fails = 0
         self.alerts: list[Alert] = []
         self.last_ts = 0.0
+        self.glance = GlanceCounter()
 
     # ------------------------------------------------------------------
     def set_baseline(self, yaw: float, pitch: float) -> None:
@@ -91,7 +132,10 @@ class RiskEngine:
             return
         m = obs.get(MAIN)
         if m and m.available and m.pose is not None and "pose" in m.fresh:
-            self._pose_samples.append((m.pose.yaw, m.pose.pitch))
+            yaw, pitch = gaze_angles(obs)  # tư thế chuẩn theo hướng nhìn tổng hợp (đầu + mắt)
+            if yaw is None or pitch is None:
+                yaw, pitch = m.pose.yaw, m.pose.pitch
+            self._pose_samples.append((yaw, pitch))
             if len(self._pose_samples) >= self._baseline_n:
                 self.set_baseline(
                     statistics.median(p[0] for p in self._pose_samples),
@@ -157,6 +201,21 @@ class RiskEngine:
                     if self.on_end:
                         self.on_end(tr.alert)
                 self.tracks[rule.type] = _Track()
+        # --- liếc mắt lặp lại (chỉ camera chính, cần tư thế chuẩn) ---
+        m = obs.get(MAIN)
+        delta = gaze_delta(obs, self.ctx) if (m is not None and m.available) else None
+        got = self.glance.update(ts, delta, self.ctx)
+        if got is not None:
+            n, first = got
+            label, sev = PATTERN_LABELS["GAZE_REPEATED"]
+            prev = self.glance.last_alert_ts
+            if prev is not None and ts - prev <= self.ctx.glance_escalate_s:
+                sev = "medium"
+            self.glance.last_alert_ts = ts
+            a = Alert("GAZE_REPEATED", sev, first, ts, ts, [MAIN], False, "pattern",
+                      {"glances": n, "window_s": self.ctx.glance_window_s})
+            self._fire(a)
+            fired.append(a)
         return fired
 
     def verification(self, ts: float, sim: float | None) -> Alert | None:

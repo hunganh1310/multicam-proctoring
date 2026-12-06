@@ -1,0 +1,49 @@
+# Production: backend (HTTP :8000, chỉ trong mạng Docker) + Caddy (80/443, HTTPS Let's Encrypt).
+# Chạy trên EC2 bằng deploy/deploy.sh; biến môi trường lấy từ .env (xem .env.example).
+#   docker compose -f docker-compose.prod.yml up -d --build
+services:
+  backend:
+    build: .
+    image: multicam-proctoring:prod
+    env_file: .env
+    environment:
+      APP_ENV: production
+      PROCTOR_DATA_DIR: /data
+    volumes:
+      - /srv/thi/data:/data
+    # Không publish ra máy chủ: chỉ Caddy truy cập qua mạng nội bộ
+    expose: ["8000"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Lần đầu nạp model CV có thể mất vài chục giây
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Dat API_DOMAIN trong .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Giữ chứng chỉ Let's Encrypt; đừng xoá kẻo chạm giới hạn cấp chứng chỉ
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [backend]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  caddy_data:
+  caddy_config:

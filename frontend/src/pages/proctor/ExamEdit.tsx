@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, uploadBlob, User } from '../../lib/api'
+import { api, apiFetch, uploadBlob, User } from '../../lib/api'
 
 interface Question { id?: number; text: string; options: string[]; correct_index: number }
 interface Exam {
   id: number; title: string; description: string; duration_min: number; require_side_camera: boolean; record_raw: boolean
   shuffle_questions: boolean; questions: Question[]; candidate_ids: number[]
+  seb_config_key: string | null; seb_quit_password_set: boolean
 }
+
+const HEX64 = /^[0-9a-f]{64}$/i
 
 export default function ExamEdit() {
   const { id } = useParams()
@@ -19,10 +22,13 @@ export default function ExamEdit() {
   const [newC, setNewC] = useState({ username: '', password: '', full_name: '' })
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  const [sebKey, setSebKey] = useState('') // ô nhập Config Key (ghi đè)
+  const [quitPw, setQuitPw] = useState('')
+  const [sebBusy, setSebBusy] = useState(false)
 
   const load = async () => {
     const e = await api<Exam>(`/api/exams/${examId}`)
-    setExam(e); setQs(e.questions); setSelected(new Set(e.candidate_ids))
+    setExam(e); setQs(e.questions); setSelected(new Set(e.candidate_ids)); setSebKey(e.seb_config_key ?? '')
     setCands(await api<User[]>('/api/candidates'))
   }
   useEffect(() => { load().catch((e) => setErr(e.message)) }, [examId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -32,8 +38,53 @@ export default function ExamEdit() {
 
   async function saveInfo() {
     if (!exam) return
-    const { title, description, duration_min, require_side_camera, record_raw, shuffle_questions } = exam
-    await api(`/api/exams/${examId}`, { method: 'PUT', json: { title, description, duration_min, require_side_camera, record_raw, shuffle_questions } }).then(() => flash('Đã lưu thông tin')).catch(fail)
+    await api(`/api/exams/${examId}`, { method: 'PUT', json: infoBody(exam) }).then(() => flash('Đã lưu thông tin')).catch(fail)
+  }
+  /** Trường thông tin chung (PUT /api/exams/{id} cần đủ để không bị đặt lại về mặc định) */
+  const infoBody = (e: Exam) => {
+    const { title, description, duration_min, require_side_camera, record_raw, shuffle_questions } = e
+    return { title, description, duration_min, require_side_camera, record_raw, shuffle_questions }
+  }
+  async function downloadSeb() {
+    setSebBusy(true)
+    try {
+      const res = await apiFetch(`/api/exams/${examId}/seb`)
+      const key = res.headers.get('X-SEB-Config-Key') ?? ''
+      const cd = res.headers.get('Content-Disposition') ?? ''
+      const name = /filename="?([^";]+)"?/.exec(cd)?.[1] ?? `exam_${examId}.seb`
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+      if (exam) setExam({ ...exam, seb_config_key: key || exam.seb_config_key })
+      if (key) setSebKey(key)
+      flash(key ? 'Đã tải file .seb, Config Key đã cập nhật' : 'Đã tải file .seb')
+    } catch (e) { fail(e) } finally { setSebBusy(false) }
+  }
+  async function saveSeb(opts: { key?: boolean; password?: 'set' | 'clear' }) {
+    if (!exam) return
+    const body: Record<string, unknown> = infoBody(exam)
+    if (opts.key) {
+      const k = sebKey.trim()
+      if (k && !HEX64.test(k)) { setErr('Config Key phải là chuỗi hex 64 ký tự (0-9, a-f)'); return }
+      body.seb_config_key = k || null
+    }
+    if (opts.password === 'set') body.seb_quit_password = quitPw
+    if (opts.password === 'clear') body.seb_quit_password = null
+    setSebBusy(true)
+    try {
+      const r = await api<Exam>(`/api/exams/${examId}`, { method: 'PUT', json: body })
+      setExam({ ...exam, seb_config_key: r.seb_config_key, seb_quit_password_set: r.seb_quit_password_set })
+      setSebKey(r.seb_config_key ?? '')
+      setQuitPw('')
+      flash(opts.password
+        ? 'Đã lưu mật khẩu thoát SEB. Hãy tải lại file .seb và gửi lại cho thí sinh.'
+        : (body.seb_config_key ? 'Đã lưu Config Key' : 'Đã xoá Config Key ghi đè (sẽ tự tính lại khi tải file .seb)'))
+    } catch (e) { fail(e) } finally { setSebBusy(false) }
   }
   async function saveQuestions() {
     await api(`/api/exams/${examId}/questions`, { method: 'PUT', json: qs.map(({ text, options, correct_index }) => ({ text, options: options.filter((o) => o.trim()), correct_index })) })
@@ -83,6 +134,41 @@ export default function ExamEdit() {
           <label className="option"><input type="checkbox" checked={exam.shuffle_questions} onChange={(e) => setExam({ ...exam, shuffle_questions: e.target.checked })} /> Xáo trộn câu hỏi</label>
           <label className="option"><input type="checkbox" checked={exam.record_raw} onChange={(e) => setExam({ ...exam, record_raw: e.target.checked })} /> Ghi toàn bộ khung hình (thu dữ liệu đánh giá)</label>
           <span className="spacer" /><button onClick={saveInfo}>Lưu</button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h2>Safe Exam Browser (SEB)</h2>
+        <p className="muted">
+          Thí sinh chỉ làm bài được trong SEB khi máy chủ bật kiểm tra SEB. Tải file <code>.seb</code> rồi gửi cho thí sinh;
+          thí sinh mở file này để SEB tự vào trang thi. Mỗi lần tải, Config Key của ca thi được tính lại từ đúng file đó.
+        </p>
+        <div className="row">
+          <button onClick={downloadSeb} disabled={sebBusy}>Tải file .seb</button>
+          <span className="muted">Config Key hiện tại:</span>
+          {exam.seb_config_key ? <code className="key">{exam.seb_config_key}</code> : <span className="muted">chưa có (sẽ tạo khi tải file .seb)</span>}
+        </div>
+        <div className="grid grid-2" style={{ marginTop: 12 }}>
+          <div className="field">
+            <label>Ghi đè Config Key (copy từ SEB Config Tool nếu bạn tự chỉnh file .seb)</label>
+            <input value={sebKey} onChange={(e) => setSebKey(e.target.value)} placeholder="64 ký tự hex; để trống = tự tính" spellCheck={false}
+              style={sebKey.trim() && !HEX64.test(sebKey.trim()) ? { borderColor: 'var(--danger)' } : undefined} />
+            {sebKey.trim() && !HEX64.test(sebKey.trim()) && <div className="error">Cần đúng 64 ký tự 0-9, a-f</div>}
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="small" disabled={sebBusy || (!!sebKey.trim() && !HEX64.test(sebKey.trim())) || sebKey.trim().toLowerCase() === (exam.seb_config_key ?? '')}
+                onClick={() => saveSeb({ key: true })}>Lưu Config Key</button>
+            </div>
+          </div>
+          <div className="field">
+            <label>Mật khẩu thoát SEB {exam.seb_quit_password_set ? <span className="badge ok">đã đặt</span> : <span className="badge">chưa đặt</span>}</label>
+            <input type="password" autoComplete="new-password" value={quitPw} onChange={(e) => setQuitPw(e.target.value)}
+              placeholder={exam.seb_quit_password_set ? 'Nhập để đổi mật khẩu' : 'Đặt mật khẩu để thoát SEB'} maxLength={128} />
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="small" disabled={sebBusy || !quitPw} onClick={() => saveSeb({ password: 'set' })}>Lưu mật khẩu</button>
+              {exam.seb_quit_password_set && <button className="small ghost" disabled={sebBusy} onClick={() => saveSeb({ password: 'clear' })}>Bỏ mật khẩu</button>}
+            </div>
+            <div className="muted">Đổi mật khẩu làm thay đổi file .seb: phải tải lại và gửi lại cho thí sinh.</div>
+          </div>
         </div>
       </div>
 

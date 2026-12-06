@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, EVENT_LABELS, evidenceUrl, fmtTime } from '../../lib/api'
+import { api, camLabel, EVENT_LABELS, evidenceUrl, fmtTime } from '../../lib/api'
 import { useProctorSocket } from '../../lib/proctorSocket'
 import { ImageView } from '../../components/VideoView'
+import { SyncStats } from '../../components/SyncStats'
+import { AudioLine, PauseControl } from '../../components/AudioStatus'
 
-interface Attempt { id: number; username: string; full_name: string; status: string; risk_score: number; n_open_events: number; verified: boolean; score: number | null }
+interface Attempt { id: number; username: string; full_name: string; status: string; risk_score: number; n_open_events: number; verified: boolean; score: number | null
+  paused?: boolean; pause_count?: number; paused_total_s?: number }
 interface AlertMsg { attempt_id: number; event_id: number; event_type: string; label: string; severity: string; multi_view: boolean; tier: string; alert_ts: number; evidence_image?: string; cameras: string[] }
 
 const STATUS: Record<string, string> = { checking: 'Kiểm tra', pending: 'Chờ', in_progress: 'Đang thi', submitted: 'Đã nộp' }
@@ -34,6 +37,11 @@ export default function Monitor() {
       setAttempts((arr) => arr.map((x) => (x.id === m.attempt_id ? { ...x, risk_score: m.risk, n_open_events: x.n_open_events + 1 } : x)))
     } else if (m.type === 'status') {
       setStatus((s) => ({ ...s, [m.attempt_id]: m }))
+    } else if (m.type === 'pause' || m.type === 'resume') {
+      const paused = m.type === 'pause'
+      setStatus((s) => ({ ...s, [m.attempt_id]: { ...s[m.attempt_id], paused, pause_count: m.pause_count, paused_total_s: m.paused_total_s,
+        pause_reason: paused ? m.reason : null, pause_manual: paused ? !!m.manual_resume : false } }))
+      setAttempts((arr) => arr.map((x) => (x.id === m.attempt_id ? { ...x, paused, pause_count: m.pause_count } : x)))
     } else if (m.type === 'attempt' || m.type === 'review') {
       load()
     }
@@ -71,6 +79,13 @@ export default function Monitor() {
                   {st && Object.keys(st.live ?? {}).map((k) => <span key={k} className="badge medium">{EVENT_LABELS[k] ?? k}</span>)}
                   {st && <span>{st.fps?.main ?? 0}/{st.fps?.side ?? 0} fps</span>}
                 </div>
+                {a.status === 'in_progress' && (
+                  <div className="row" style={{ marginTop: 4, fontSize: 13 }}>
+                    <PauseControl attemptId={a.id} st={st?.paused !== undefined ? st : { paused: a.paused, pause_count: a.pause_count, paused_total_s: a.paused_total_s }} onDone={load} />
+                    {st?.audio && <AudioLine audio={st.audio} compact />}
+                  </div>
+                )}
+                {st && <SyncStats st={st} compact />}
               </div>
             )
           })}
@@ -86,6 +101,7 @@ export default function Monitor() {
               <div className="row">
                 <span className={'badge ' + m.severity}>{EVENT_LABELS[m.event_type] ?? m.label}</span>
                 {m.multi_view && <span className="badge multi">2 góc</span>}
+                {m.cameras?.includes('mic') && <span className="muted">{camLabel(m.cameras)}</span>}
                 <span className="spacer" /><span className="muted">{fmtTime(m.alert_ts)}</span>
               </div>
               <div>{a?.full_name || a?.username || `#${m.attempt_id}`}</div>

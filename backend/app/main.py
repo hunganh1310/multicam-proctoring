@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -12,10 +13,13 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .db import init_db
+from .retention import retention_loop
 from .routers import auth, candidate, proctor, system, ws
 from .streaming.service import service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
+settings = get_settings()
 
 
 @asynccontextmanager
@@ -23,14 +27,31 @@ async def lifespan(app: FastAPI):
     init_db()
     from .seed import ensure_default_users
 
+    # dev và production đều chỉ tạo 1 tài khoản giám thị (từ PROCTOR_ADMIN_USER/PASSWORD) nếu chưa có;
+    # thí sinh demo chỉ do `python -m app.seed` tạo (bị chặn ở production).
     ensure_default_users()
     service.start(asyncio.get_running_loop())
+    retention = asyncio.create_task(retention_loop(settings))
+    log.info("APP_ENV=%s, SEB_ENFORCE=%s, CORS=%s", settings.app_env, settings.seb_enforce, settings.cors_origin_list)
     yield
+    retention.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await retention
     service.shutdown()
 
 
-app = FastAPI(title="Multi-camera Online Exam Proctoring", version="1.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app = FastAPI(title="Multi-camera Online Exam Proctoring", version="1.1.0", lifespan=lifespan)
+_origins = settings.cors_origin_list
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    # Xác thực bằng header Bearer, không dùng cookie -> không cần allow_credentials
+    allow_credentials=False,
+    expose_headers=["Content-Disposition", "Retry-After", "X-SEB-Config-Key"],
+    max_age=600,
+)
 
 for r in (auth.router, proctor.router, candidate.router, system.router, ws.router):
     app.include_router(r)
@@ -38,12 +59,12 @@ for r in (auth.router, proctor.router, candidate.router, system.router, ws.route
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "models_ready": service.analyzer is not None}
+    return {"status": "ok", "ok": True, "models_ready": service.analyzer is not None}
 
 
 # Phục vụ frontend đã build (single-page app) cùng origin với API -> một chứng chỉ HTTPS duy nhất.
-_dist = get_settings().frontend_dist
-if _dist.exists():
+_dist = settings.frontend_dist
+if _dist.exists() and (_dist / "assets").exists():
     app.mount("/assets", StaticFiles(directory=_dist / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)

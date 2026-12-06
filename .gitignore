@@ -34,3 +34,6 @@ report/*.acn
 report/*.acr
 report/*.alg
 report_overleaf.zip
+
+# Claude Code (cấu hình cá nhân)
+.claude/settings.local.json

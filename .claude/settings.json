@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.venv/Scripts/python -m pytest:*)",
+      "Bash(.venv/Scripts/python -m eval.run_offline:*)",
+      "Bash(.venv/Scripts/python -X utf8 -m eval.run_offline:*)",
+      "Bash(.venv/Scripts/python -m eval.evaluate:*)",
+      "Bash(.venv/Scripts/python -X utf8 -m eval.evaluate:*)",
+      "Bash(backend/.venv/Scripts/python .claude/skills/report-check/texcheck.py:*)",
+      "Bash(backend/.venv/Scripts/python .claude/skills/report-check/make_overleaf_zip.py:*)",
+      "Bash(npm run build:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(curl -sk https://localhost:8443/api/time)",
+      "Bash(curl -s http://localhost:8000/api/time)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./backend/certs/key.pem)"
+    ]
+  }
+}

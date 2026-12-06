@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ORM(BaseModel):
@@ -54,6 +54,19 @@ class ExamIn(BaseModel):
     require_side_camera: bool = True
     record_raw: bool = False
     shuffle_questions: bool = False
+    # SEB: chỉ cập nhật khi trường có mặt trong body. Chuỗi rỗng/null = xoá (Config Key sẽ tự tính lại).
+    seb_config_key: str | None = None
+    seb_quit_password: str | None = Field(None, max_length=128)
+
+    @field_validator("seb_config_key")
+    @classmethod
+    def _check_key(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().lower()
+        if len(v) != 64 or any(c not in "0123456789abcdef" for c in v):
+            raise ValueError("Config Key phải là chuỗi hex 64 ký tự")
+        return v
 
 
 class ExamOut(ORM):
@@ -67,6 +80,8 @@ class ExamOut(ORM):
     created_at: datetime
     n_questions: int = 0
     n_candidates: int = 0
+    seb_config_key: str | None = None
+    seb_quit_password_set: bool = False
 
 
 class ExamDetail(ExamOut):
@@ -95,6 +110,7 @@ class EventOut(ORM):
     details: dict
     evidence_image: str | None
     evidence_clip: str | None
+    evidence_audio: str | None = None
     status: str
     review_note: str
 
@@ -114,10 +130,14 @@ class AttemptOut(ORM):
     verified: bool
     verify_score: float | None
     desk_line: float
+    consent_at: datetime | None = None
     started_at: datetime | None
     submitted_at: datetime | None
     score: float | None
     risk_score: float
+    paused: bool = False
+    pause_count: int = 0
+    paused_total_s: float = 0.0
     n_events: int = 0
     n_open_events: int = 0
 
@@ -139,3 +159,9 @@ class BrowserEventIn(BaseModel):
 
 class DeskLineIn(BaseModel):
     desk_line: float = Field(ge=0.1, le=0.95)
+
+
+class AudioProfileIn(BaseModel):
+    """Hồ sơ âm thanh do client tự đo (dBFS). Giá trị ngoài khoảng hợp lý sẽ được server kẹp lại."""
+    noise_db: float = Field(ge=-140, le=10)
+    speech_db: float = Field(ge=-140, le=10)

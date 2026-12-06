@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import time
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from ..auth import user_from_token
+from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Attempt, AttemptStatus, Role
+from ..audio.buffer import CHANNELS, SAMPLE_RATE, is_audio_packet, parse_audio_packet
+from ..seb import tickets
 from ..streaming.frames import parse_packet
 from ..streaming.service import ProctorClient, service
 from ..streaming.sync import CAMERAS
@@ -17,51 +21,84 @@ from ..streaming.sync import CAMERAS
 log = logging.getLogger(__name__)
 router = APIRouter()
 
+# Mã đóng WebSocket (gửi SAU khi accept để trình duyệt nhận được mã, thay vì chỉ thấy 1006)
+WS_BAD_CAMERA = 4400
+WS_UNAUTHORIZED = 4401
+WS_SUBMITTED = 4409
 
-def _authorize_camera(attempt_id: int, camera: str, token: str) -> Attempt | None:
+
+def _authorize_camera(attempt_id: int, camera: str, token: str, ticket: str = "") -> Attempt | None:
+    """Camera phụ: `phone_token`. Camera chính: vé WS dùng một lần (`ticket`, đã qua kiểm tra SEB);
+    khi SEB_ENFORCE=false vẫn chấp nhận JWT thí sinh qua `token` (luồng dev cũ)."""
+    return _authorize_camera_code(attempt_id, camera, token, ticket)[0]
+
+
+def _authorize_camera_code(attempt_id: int, camera: str, token: str, ticket: str = "") -> tuple[Attempt | None, int]:
+    """Như `_authorize_camera` nhưng trả thêm mã đóng: 0 (hợp lệ), 4401 (sai xác thực), 4409 (đã nộp bài).
+    Xác thực trước rồi mới báo "đã nộp" để không lộ trạng thái lượt thi cho người không có quyền."""
     with SessionLocal() as db:
         a = db.get(Attempt, attempt_id)
-        if not a or a.status == AttemptStatus.submitted:
-            return None
+        if not a:
+            return None, WS_UNAUTHORIZED
         if camera == "side":
-            ok = token == a.phone_token
-        else:
+            ok = bool(token) and secrets.compare_digest(token, a.phone_token)
+        elif ticket:
+            ok = tickets.consume(ticket, attempt_id) == a.user_id
+        elif token and not get_settings().seb_enforce:
             try:
                 u = user_from_token(db, token)
             except HTTPException:
                 return None
             ok = u.id == a.user_id
+        else:
+            ok = False
         if not ok:
-            return None
+            return None, WS_UNAUTHORIZED
+        if a.status == AttemptStatus.submitted:
+            return None, WS_SUBMITTED
         _ = a.user, a.exam  # nạp quan hệ trước khi đóng session
-        return a
+        return a, 0
 
 
-async def _handle_text(ws: WebSocket, text: str) -> None:
-    """Giao thức đồng bộ đồng hồ kiểu NTP: client gửi t0, server trả về thời điểm server."""
+async def _handle_text(ws: WebSocket, text: str, proc=None, camera: str = "") -> None:
+    """Thông điệp text từ camera: `ping` (đồng bộ đồng hồ kiểu NTP) và `stats_client` (thống kê phía client)."""
     try:
         msg = json.loads(text)
     except ValueError:
         return
-    if msg.get("type") == "ping":
+    if not isinstance(msg, dict):
+        return
+    t = msg.get("type")
+    if t == "ping":
         await ws.send_text(json.dumps({"type": "pong", "t0": msg.get("t0"), "ts": time.time() * 1000.0}))
+    elif t == "stats_client" and proc is not None:
+        proc.set_client_stats(camera, msg)
 
 
 @router.websocket("/ws/cam/{attempt_id}/{camera}")
-async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""):
-    if camera not in CAMERAS:
-        await ws.close(code=4400)
-        return
-    attempt = _authorize_camera(attempt_id, camera, token)
-    if attempt is None:
-        await ws.close(code=4401)
-        return
+async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = "", ticket: str = ""):
+    # accept() trước rồi mới đóng với mã riêng: đóng trước khi accept thì trình duyệt chỉ thấy 1006
     await ws.accept()
+    if camera not in CAMERAS:
+        await ws.close(code=WS_BAD_CAMERA)
+        return
+    attempt, code = _authorize_camera_code(attempt_id, camera, token, ticket)
+    if attempt is None:
+        await ws.close(code=code)
+        return
     proc = service.get_processor(attempt)
     proc.set_connected(camera, True)
     if camera == "main":
         service.candidates.setdefault(attempt_id, set()).add(ws)
-    await ws.send_text(json.dumps({"type": "hello", "camera": camera, "server_ts": time.time() * 1000.0}))
+    # capture_hz: client chụp tại các mốc k·P theo đồng hồ server, P = 1000/capture_hz ms (lưới chung 2 camera)
+    hello = {"type": "hello", "camera": camera, "server_ts": time.time() * 1000.0,
+             "capture_hz": get_settings().effective_capture_hz}
+    if camera == "main":  # âm thanh gửi chung WS camera chính (gói AUD1)
+        hello["audio"] = {"codec": "mulaw", "rate": SAMPLE_RATE, "channels": CHANNELS,
+                          "chunk_ms": round(1000.0 / get_settings().effective_capture_hz)}
+    await ws.send_text(json.dumps(hello))
+    if camera == "main" and proc.monitor.paused:  # kết nối lại khi đang tạm dừng -> báo ngay
+        await ws.send_text(json.dumps(proc.pause_message()))
     n = 0
     try:
         while True:
@@ -69,8 +106,17 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
             if msg["type"] == "websocket.disconnect":
                 break
             if msg.get("bytes") is not None:
+                data = msg["bytes"]
+                if is_audio_packet(data):
+                    if camera != "main":
+                        continue
+                    try:
+                        proc.push_audio(parse_audio_packet(data))
+                    except ValueError:
+                        continue
+                    continue
                 try:
-                    frame = parse_packet(camera, msg["bytes"])
+                    frame = parse_packet(camera, data)
                 except ValueError:
                     continue
                 proc.push_frame(frame)
@@ -79,7 +125,7 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
                     await ws.send_text(json.dumps({"type": "stats", "received": n,
                                                    "one_way_ms": round((frame.recv_ts - frame.ts) * 1000, 1)}))
             elif msg.get("text") is not None:
-                await _handle_text(ws, msg["text"])
+                await _handle_text(ws, msg["text"], proc, camera)
     except WebSocketDisconnect:
         pass
     finally:
@@ -96,10 +142,10 @@ async def proctor_ws(ws: WebSocket, token: str = ""):
             u = user_from_token(db, token)
         except HTTPException:
             u = None
-    if u is None or u.role != Role.proctor:
-        await ws.close(code=4401)
-        return
     await ws.accept()
+    if u is None or u.role != Role.proctor:
+        await ws.close(code=WS_UNAUTHORIZED)
+        return
     client = ProctorClient(ws, u.id)
     service.proctors.add(client)
     try:

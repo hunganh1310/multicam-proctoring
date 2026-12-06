@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, EVENT_LABELS, evidenceUrl, fmtTime } from '../../lib/api'
+import { api, camLabel, EVENT_LABELS, evidenceUrl, fmtTime } from '../../lib/api'
 import { useProctorSocket } from '../../lib/proctorSocket'
 import { ClipPlayer } from '../../components/ClipPlayer'
 import { ImageView } from '../../components/VideoView'
+import { SyncStats } from '../../components/SyncStats'
+import { AudioLine, PauseControl } from '../../components/AudioStatus'
 import { riskClass } from './Monitor'
 
 interface Ev {
   id: number; type: string; label: string; severity: string; score: number; start_ts: number; end_ts: number | null; alert_ts: number
-  cameras: string[]; confirmed_multi_view: boolean; details: any; evidence_image: string | null; evidence_clip: string | null; status: string; review_note: string
+  cameras: string[]; confirmed_multi_view: boolean; details: any; evidence_image: string | null; evidence_clip: string | null; evidence_audio?: string | null; status: string; review_note: string
 }
 interface Detail {
   id: number; exam_id: number; exam_title: string; username: string; full_name: string; status: string; verified: boolean; verify_score: number | null
   risk_score: number; score: number | null; started_at: string | null; submitted_at: string | null; desk_line: number; events: Ev[]
+  paused?: boolean; pause_count?: number; paused_total_s?: number
 }
 
 const COLORS: Record<string, string> = { high: '#d92d3a', medium: '#e08a00', low: '#1f5eff' }
@@ -32,10 +35,18 @@ export default function AttemptView() {
     setSel((s) => (s ? x.events.find((e) => e.id === s.id) ?? s : x.events[x.events.length - 1]))
   }), [attemptId])
   useEffect(() => { load() }, [load])
+  // Trạng thái ban đầu (trước khi WS gửi status đầu tiên)
+  useEffect(() => { api(`/api/attempts/${attemptId}/live`).then((x) => x?.online && setLive((cur: any) => cur ?? x)).catch(() => undefined) }, [attemptId])
 
   const onMessage = useCallback((m: any) => {
     if (m.attempt_id !== attemptId) return
     if (m.type === 'status') setLive(m)
+    else if (m.type === 'pause' || m.type === 'resume') {
+      const paused = m.type === 'pause'
+      setLive((cur: any) => ({ ...cur, paused, pause_count: m.pause_count, paused_total_s: m.paused_total_s,
+        pause_reason: paused ? m.reason : null, pause_manual: paused ? !!m.manual_resume : false }))
+      load()
+    }
     else if (['alert', 'alert_end', 'evidence', 'review', 'attempt'].includes(m.type)) load()
   }, [attemptId, load])
   const { frames } = useProctorSocket([attemptId], [attemptId], onMessage)
@@ -76,11 +87,18 @@ export default function AttemptView() {
           {live && (
             <div className="muted" style={{ marginTop: 8 }}>
               FPS {live.fps?.main}/{live.fps?.side} · độ trễ xử lý {live.latency_ms} ms
-              {live.skew?.side && <> · lệch đồng bộ TB {live.skew.side.mean_abs_ms.toFixed(0)} ms</>}
+              {live.skew?.side?.mean_abs_ms != null && <> · lệch đồng bộ TB {live.skew.side.mean_abs_ms.toFixed(0)} ms</>}
               {live.baseline?.yaw != null && <> · tư thế chuẩn yaw {live.baseline.yaw.toFixed(0)}° pitch {live.baseline.pitch.toFixed(0)}°</>}
+              <SyncStats st={live} />
+              <div style={{ marginTop: 4 }}><AudioLine audio={live.audio} /></div>
               <div className="row" style={{ marginTop: 4 }}>
                 {Object.entries(live.live ?? {}).map(([k, v]) => <span key={k} className="badge medium">{EVENT_LABELS[k] ?? k} ({String(v)})</span>)}
               </div>
+            </div>
+          )}
+          {d.status === 'in_progress' && (
+            <div className="row" style={{ marginTop: 6 }}>
+              <PauseControl attemptId={attemptId} st={live?.paused !== undefined ? live : { paused: d.paused, pause_count: d.pause_count, paused_total_s: d.paused_total_s }} onDone={load} />
             </div>
           )}
           <p className="muted">Xác thực: {d.verified ? 'đạt' : 'chưa'}{d.verify_score != null ? ` (cosine ${d.verify_score})` : ''}</p>
@@ -93,9 +111,20 @@ export default function AttemptView() {
               <div className="row" style={{ marginBottom: 8 }}>
                 <span className={'badge ' + sel.severity}>{EVENT_LABELS[sel.type] ?? sel.label}</span>
                 {sel.confirmed_multi_view && <span className="badge multi">Xác nhận 2 góc</span>}
-                <span className="muted">{fmtTime(sel.start_ts)} → {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · camera: {sel.cameras.join(', ') || '–'} · +{sel.score}</span>
+                <span className="muted">{fmtTime(sel.start_ts)} → {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · camera: {camLabel(sel.cameras) || '–'} · +{sel.score}</span>
               </div>
-              {sel.evidence_clip ? <ClipPlayer clip={sel.evidence_clip} /> : sel.evidence_image ? <img src={evidenceUrl(sel.evidence_image)} style={{ width: '100%', borderRadius: 8 }} alt="" /> : <p className="muted">Không có ảnh.</p>}
+              {sel.evidence_clip ? <ClipPlayer key={sel.id} clip={sel.evidence_clip} audio={sel.evidence_audio} /> : (
+                <>
+                  {sel.evidence_image ? <img src={evidenceUrl(sel.evidence_image)} style={{ width: '100%', borderRadius: 8 }} alt="" /> : <p className="muted">Không có ảnh.</p>}
+                  {sel.evidence_audio && (
+                    <div className="row" style={{ marginTop: 4 }}>
+                      <span className="muted" style={{ fontSize: 12 }}>Âm thanh</span>
+                      <audio key={sel.evidence_audio} controls preload="metadata" src={evidenceUrl(sel.evidence_audio)} style={{ flex: 1, height: 32 }} />
+                      <a href={evidenceUrl(sel.evidence_audio)} className="muted">Tải WAV</a>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="field" style={{ marginTop: 8 }}><textarea placeholder="Ghi chú của giám thị" value={note} onChange={(e) => setNote(e.target.value)} /></div>
               <div className="row">
                 <span className="muted">Trạng thái: {STATUS_LABEL[sel.status]}</span><span className="spacer" />
@@ -128,7 +157,7 @@ export default function AttemptView() {
                 <td>{fmtTime(e.alert_ts)}</td>
                 <td>{EVENT_LABELS[e.type] ?? e.label} {e.confirmed_multi_view && <span className="badge multi">2 góc</span>}</td>
                 <td><span className={'badge ' + e.severity}>{e.severity}</span></td>
-                <td>{e.cameras.join(', ')}</td>
+                <td>{camLabel(e.cameras)}{e.evidence_audio ? ' · có âm thanh' : ''}</td>
                 <td>{e.end_ts ? `${(e.end_ts - e.start_ts).toFixed(1)} s` : '…'}</td>
                 <td>{e.score}</td>
                 <td>{STATUS_LABEL[e.status]}</td>

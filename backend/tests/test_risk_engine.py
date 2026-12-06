@@ -91,3 +91,114 @@ def test_look_away_requires_baseline_and_main():
     calm = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "holding_object": False}
     run(e2, [(down, calm)] * 30)
     assert not e2.alerts
+
+
+# ----------------------------------------------------------------------
+# LOOK_DOWN: hướng nhìn tổng hợp (đầu + mắt) chúc xuống so với tư thế chuẩn
+# ----------------------------------------------------------------------
+DOWN = {**PRESENT, "yaw": 0.0, "pitch": -15.0, "yaw_eff": 0.0, "pitch_eff": -35.0}  # đầu cúi vừa + mắt nhìn xuống
+SIDE_BELOW = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": True, "holding_object": False}
+SIDE_CALM = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "holding_object": False}
+
+
+def _types(e):
+    return [a.type for a in e.alerts]
+
+
+def _engine():
+    e = RiskEngine()
+    e.set_baseline(0.0, 0.0)
+    return e
+
+
+def test_look_down_multi_view_confirmed_fast():
+    e = _engine()
+    run(e, [(DOWN, SIDE_BELOW)] * 12)  # 2.4 s
+    assert _types(e) == ["LOOK_DOWN"]
+    assert e.alerts[0].multi_view and e.alerts[0].tier == "multi"
+
+
+def test_look_down_single_camera_needs_longer():
+    e = _engine()
+    t = run(e, [(DOWN, None)] * 20)  # 4 s < t_single 5 s
+    assert "LOOK_DOWN" not in _types(e)
+    run(e, [(DOWN, None)] * 8, t=t)
+    assert _types(e) == ["LOOK_DOWN"]
+    assert e.alerts[0].tier == "single"
+
+
+def test_look_down_contested_by_hands_on_desk():
+    """Nhìn bàn phím/giấy nháp: hai tay trên bàn -> chỉ cảnh báo sau t_contested (12 s)."""
+    e = _engine()
+    t = run(e, [(DOWN, SIDE_CALM)] * 55)  # 11 s
+    assert not e.alerts
+    run(e, [(DOWN, SIDE_CALM)] * 10, t=t)
+    assert _types(e) == ["LOOK_DOWN"] and e.alerts[0].tier == "contested"
+
+
+def test_look_down_side_alone_is_not_enough():
+    """Camera chính bắt buộc: mặt nhìn thẳng thì camera phụ thấy tay dưới bàn không gây LOOK_DOWN."""
+    e = _engine()
+    straight = {**PRESENT, "yaw": 0.0, "pitch": 0.0, "yaw_eff": 0.0, "pitch_eff": 0.0}
+    run(e, [(straight, SIDE_BELOW)] * 40)
+    assert "LOOK_DOWN" not in _types(e)
+
+
+def test_eye_only_side_glance_triggers_look_away_not_look_down():
+    e = _engine()
+    eyes_side = {**PRESENT, "yaw": 10.0, "pitch": 0.0, "yaw_eff": 34.0, "pitch_eff": 0.0}
+    run(e, [(eyes_side, None)] * 25)
+    assert _types(e) == ["LOOK_AWAY"]
+
+
+def test_no_face_means_unknown():
+    e = _engine()
+    noface = {**PRESENT, "yaw": None, "pitch": None, "yaw_eff": None, "pitch_eff": None}
+    run(e, [(noface, SIDE_BELOW)] * 40)
+    assert "LOOK_DOWN" not in _types(e) and "LOOK_AWAY" not in _types(e)
+
+
+# ----------------------------------------------------------------------
+# GAZE_REPEATED: liếc nhanh rồi về, đếm trong cửa sổ 30 s
+# ----------------------------------------------------------------------
+STRAIGHT = {**PRESENT, "yaw": 0.0, "pitch": 0.0, "yaw_eff": 0.0, "pitch_eff": 0.0}
+GLANCE = {**PRESENT, "yaw": 5.0, "pitch": 0.0, "yaw_eff": 25.0, "pitch_eff": 0.0}
+
+
+def _glances(n, dev_ticks=3, gap_ticks=15, dev=GLANCE):
+    seq = []
+    for _ in range(n):
+        seq += [(dev, None)] * dev_ticks + [(STRAIGHT, None)] * gap_ticks
+    return seq
+
+
+def test_gaze_repeated_fires_after_five_glances_then_escalates():
+    e = _engine()
+    t = run(e, _glances(4))
+    assert "GAZE_REPEATED" not in _types(e)
+    t = run(e, _glances(1), t=t)
+    g = [a for a in e.alerts if a.type == "GAZE_REPEATED"]
+    assert len(g) == 1 and g[0].severity == "low" and g[0].details["glances"] == 5
+    assert g[0].start_ts < g[0].alert_ts
+    run(e, _glances(5), t=t)  # tái diễn trong 120 s -> medium
+    g = [a for a in e.alerts if a.type == "GAZE_REPEATED"]
+    assert [a.severity for a in g] == ["low", "medium"]
+    assert "LOOK_AWAY" not in _types(e)  # từng lần liếc quá ngắn cho LOOK_AWAY
+
+
+def test_gaze_repeated_ignores_long_looks_noise_and_spread_out_glances():
+    e = _engine()
+    run(e, _glances(5, dev_ticks=15))      # mỗi lần lệch 3 s > glance_max -> không phải liếc
+    run(e, _glances(6, dev_ticks=1), t=2000.0)  # 1 mẫu đơn lẻ -> nhiễu
+    run(e, _glances(5, gap_ticks=45), t=3000.0)  # cách nhau ~9.6 s -> chỉ 3-4 lần trong 30 s
+    assert "GAZE_REPEATED" not in _types(e)
+
+
+def test_gaze_repeated_face_lost_cancels_glance():
+    e = _engine()
+    noface = {**PRESENT, "yaw": None, "pitch": None, "yaw_eff": None, "pitch_eff": None}
+    seq = []
+    for _ in range(6):
+        seq += [(GLANCE, None)] * 3 + [(noface, None)] + [(STRAIGHT, None)] * 15
+    run(e, seq)
+    assert "GAZE_REPEATED" not in _types(e)

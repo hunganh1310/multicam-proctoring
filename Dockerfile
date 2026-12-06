@@ -21,5 +21,7 @@ COPY --from=web /web/dist /app/frontend/dist
 ENV PROCTOR_FRONTEND_DIST=/app/frontend/dist \
     PROCTOR_DATA_DIR=/data \
     PYTHONUNBUFFERED=1
-EXPOSE 8443
-CMD ["sh", "-c", "python -m app.seed && python run.py"]
+# 8000: HTTP sau Caddy khi APP_ENV=production; 8443: HTTPS tự ký cho chế độ Demo LAN
+EXPOSE 8000 8443
+# Không seed ở đây: production không tạo tài khoản demo. Chế độ LAN seed trong docker-compose.yml.
+CMD ["python", "run.py"]

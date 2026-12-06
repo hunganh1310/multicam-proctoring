@@ -1,0 +1,98 @@
+# Giao thức truyền
+
+## Gói khung hình camera (client → server, WS nhị phân)
+
+`struct "<4sIdHH"` = 20 byte, theo sau là JPEG:
+
+| Trường | Kiểu | Ý nghĩa |
+|---|---|---|
+| magic | 4s | `b"FRM1"` |
+| seq | uint32 | số thứ tự khung |
+| ts | double | thời điểm chụp **thực**, **ms theo đồng hồ server** (client đã cộng offset) |
+| w, h | uint16 | kích thước ảnh |
+
+Mã: `backend/app/streaming/frames.py` (`parse_packet`, `build_packet`), `frontend/src/lib/streamer.ts`, `backend/scripts/simulate_client.py`.
+
+## Gói âm thanh `AUD1` (client → server, chung WS camera chính, nhị phân)
+
+Cùng header `struct "<4sIdHH"` (20 byte), payload là **μ-law G.711 8 bit** (chuẩn: BIAS 0x84, kẹp 32635, byte đảo bit):
+
+| Trường | Kiểu | Ý nghĩa |
+|---|---|---|
+| magic | 4s | `b"AUD1"` |
+| seq | uint32 | số thứ tự gói âm thanh |
+| ts | double | ms đồng hồ server của **mẫu đầu tiên** |
+| w | uint16 | tần số lấy mẫu — **bắt buộc 8000** |
+| h | uint16 | số kênh — **bắt buộc 1** |
+
+- Mỗi gói = một mốc lưới P (200 ms = 1600 mẫu = 1600 byte), căn theo cùng lưới với camera (gói của chu kỳ `[kP − P, kP)` có `ts = (k−1)·P`). Tối đa 8000 byte/gói; sai tần số/kênh/độ dài → server bỏ qua gói. Gửi trên WS `side` → bỏ qua.
+- Thu: tắt `echoCancellation`/`noiseSuppression`/`autoGainControl`; AudioWorklet hạ mẫu 8 kHz mono.
+- Server: `app/audio/buffer.py` (`parse_audio_packet`, `build_audio_packet`, ring buffer 12 s), `codec.py` (bảng μ-law numpy), `analysis.py` (RMS dBFS + VAD `webrtcvad` mode 2, khung 20 ms, gói có giọng khi ≥ 50 % khung có giọng; cổng mức: < max(noise_db+6, −55) dBFS không bao giờ là giọng; thiếu thư viện → VAD năng lượng + zero-crossing + tỉ lệ dải 300–3400 Hz), `monitor.py` (luật + tạm dừng).
+
+## Lưới thời gian chụp (đồng bộ 2 camera)
+
+- `capture_hz` do server gửi trong `hello` (`PROCTOR_CAPTURE_HZ`, mặc định = `pipeline_hz` = 5). `P = 1000/capture_hz` ms.
+- Client chụp tại mốc `k·P` theo **đồng hồ server**: `next = ceil((Date.now()+offset)/P)·P`, hẹn giờ `next − offset − Date.now()`. Hai camera cùng lưới → khung cùng mốc `k` chụp gần như đồng thời.
+- Đến mốc mà khung trước chưa gửi xong / `bufferedAmount` cao → **bỏ cả mốc** (không dồn).
+- Thích ứng chất lượng (frontend): bậc `[(512,0.6),(480,0.5),(384,0.5),(320,0.45)]`, mặc định và trần `(512,0.6)` (bỏ 640 để tiết kiệm băng thông); hạ bậc khi `bufferedAmount > 256 KB` hoặc bỏ ≥ 2 mốc/2 s; nâng sau 10 s ổn định; chỉ giảm fps (nhảy mốc chẵn `2P`) khi đã ở bậc thấp nhất.
+- Server ghép khung theo mốc gần nhất với dung sai `sync_tolerance` = `P/2` (100 ms ở 5 Hz; ghi đè bằng `PROCTOR_SYNC_TOLERANCE_MS`).
+
+## WS camera `/ws/cam/{attempt_id}/{main|side}`
+
+Xác thực qua query:
+- `side` (điện thoại): `?token=<phone_token>` (không SEB).
+- `main` (webcam trong SEB): `?ticket=<vé>` lấy từ `POST /api/candidate/attempts/{id}/ws-ticket` (vé dùng một lần, hết hạn 60 s, chỉ cấp khi request qua kiểm tra SEB). Khi `PROCTOR_SEB_ENFORCE=false` vẫn nhận `?token=<JWT thí sinh>` (luồng dev cũ).
+- Từ chối: server **accept() rồi mới đóng** (để trình duyệt nhận được mã, không chỉ thấy 1006): `4400` (camera không hợp lệ), `4401` (sai xác thực / không có lượt thi), `4409` (lượt thi đã nộp — chỉ báo sau khi xác thực đúng). WS giám thị sai token cũng accept rồi đóng `4401`.
+
+Thông điệp:
+- server → client: `{"type":"hello","camera","server_ts","capture_hz"}` — camera `main` có thêm `"audio":{"codec":"mulaw","rate":8000,"channels":1,"chunk_ms":200}`; mỗi 50 khung `{"type":"stats","received","one_way_ms"}`.
+- server → thí sinh (chỉ WS `main`):
+  - `{"type":"warning","message"}` khi có alert (chung chung, không lộ luật).
+  - `{"type":"pause","reason":"LOUD_NOISE","pause_count","manual_resume":bool,"message"}` khi bài thi bị tạm dừng; cũng gửi ngay sau `hello` nếu kết nối lại lúc đang dừng.
+  - `{"type":"resume","pause_count","by":"auto"|"proctor"}` khi tiếp tục.
+- client → server (text):
+  - `{"type":"ping","t0"}` → server trả `{"type":"pong","t0","ts"}`.
+  - `{"type":"stats_client","tier","dropped","kbps"}` (gửi ~2 s/lần): `tier` số hoặc chuỗi ngắn (vd `"512x0.60"`), `dropped` số mốc đã bỏ (cộng dồn), `kbps` băng thông gửi. Trường phụ tuỳ chọn: `width`, `quality`, `hz`. Server lưu vào trạng thái lượt thi (`client_stats`).
+
+## Giám sát âm thanh & tạm dừng
+
+Hồ sơ hiệu chỉnh: `POST /api/attempts/{id}/audio-profile` (thí sinh, qua `require_seb`) body `{"noise_db","speech_db"}` (dBFS, mỗi giá trị ∈ [−140, 10], ngoài khoảng → 422). Server kẹp `noise_db` ∈ [−90, −35], `speech_db` ∈ [noise_db+3, −20], lưu `Attempt.audio_profile`; trả `{"ok","clamped","noise_db","speech_db","loud_db","speech_loud_db"}`. Đã nộp → 409. Chưa gửi → mặc định noise −60, speech −30 (ngưỡng ồn −20 dBFS).
+
+Luật (`app/audio/monitor.py`, sự kiện qua `engine.instant`, `cameras=["mic"]`, `details` có `db`, `threshold_db`, `duration_s`, `since`):
+
+| Loại | Điều kiện | Mức |
+|---|---|---|
+| `LOUD_NOISE` | dBFS > `loud_db` = max(speech_db+10, −20) liên tục ≥ 1,5 s (cho hụt ≤ 0,3 s) → **tạm dừng** | low |
+| `LOUD_SPEECH` | VAD có giọng và dBFS > speech_db+6 trong ≥ 3 s (ngắt ≤ 0,6 s) | low |
+| `OTHER_VOICE` | VAD có giọng ≥ 2 s trong khi camera chính `face_present=True` và `mouth_moving=False` (None = không biết → không tính) | medium |
+| `MIC_LOST` | không nhận gói > 3 s khi đang thi và webcam còn kết nối (một lần mỗi lần mất) | medium |
+
+Mỗi luật phát một lần mỗi giai đoạn; khi đang dừng không phát LOUD_SPEECH/OTHER_VOICE. Gói âm thanh được ghép với quan sát camera chính gần nhất (±0,6 s; chờ CV tối đa 1 s).
+
+Tạm dừng: `Attempt.paused_at`, `paused_total_s`, `pause_count`. Đang dừng: đồng hồ bài thi đứng yên, hạn nộp lùi thêm tổng thời gian dừng (`remaining_s` đã tính); `GET paper` / `PUT answers` → **409 `{"detail":"PAUSED"}`** (`submit` vẫn được, chốt thời gian dừng). Tự tiếp tục sau 5 s liên tục dưới `loud_db`; **từ lần dừng thứ 4** (`manual_resume=true`) chỉ giám thị mở được: `POST /api/attempts/{id}/resume` → `{"ok","paused":false,"pause_count","paused_total_s"}`; 404 không có lượt thi, 409 `NOT_IN_PROGRESS` / `NOT_PAUSED`, thí sinh gọi → 403.
+
+Trường mới: `GET /api/attempts/{id}/info` (và các API trả info: open/start) thêm `paused`, `pause_reason`, `pause_count`, `pause_manual`, `audio_profile` {`noise_db`, `speech_db`, `loud_db`, `speech_loud_db`, `calibrated`}; `remaining_s` (cả trong `paper`) đã trừ thời gian dừng. `AttemptOut` (danh sách/chi tiết lượt thi giám thị) thêm `paused`, `pause_count`, `paused_total_s`; `EventOut` thêm `evidence_audio`.
+
+Bằng chứng: mọi sự kiện có clip (luật thời gian, IDENTITY_MISMATCH, sự kiện âm thanh) kèm `Event.evidence_audio` = WAV PCM16 8 kHz mono cùng khoảng clip (âm thanh: [−5 s, +3 s] quanh `alert_ts`), file `attempt_{id}/{tên}.wav` cạnh ảnh, tải qua `GET /api/files/evidence/{rel}?token=` (`audio/wav`), tự xoá theo retention như ảnh/clip. Ảnh bằng chứng sự kiện âm thanh có dải `MIC <loại> <dBFS> (thr ..) <s>`; ảnh camera chính in thêm `eff yaw/pitch` (đầu + mắt) và `gaze x,y`.
+
+## Đồng bộ đồng hồ (kiểu NTP)
+
+Mỗi mẫu: `offset = ts − (t0 + t1)/2`, RTT = `t1 − t0`. Lấy trung vị offset của nửa số mẫu có RTT nhỏ nhất (`sync.estimate_offset`). Resync mỗi 15 s. Endpoint REST dự phòng: `GET /api/system/time`.
+
+## SEB (Safe Exam Browser)
+
+- Áp dụng khi `PROCTOR_SEB_ENFORCE=true` cho API thí sinh từ bước mở lượt thi: `POST /api/me/exams/{id}/attempt`, `/api/attempts/{id}/{info,verify-face,desk-line,start,paper,answers,submit,browser-event,audio-profile}`, `/api/candidate/attempts/{id}/{consent,ws-ticket}`. Không áp dụng: đăng nhập, `GET /api/me/exams`, API điện thoại, giám thị.
+- Header SEB: `X-SafeExamBrowser-ConfigKeyHash = hex(sha256(url_công_khai_không_fragment + config_key))`. URL dựng từ `X-Forwarded-Proto` + `X-Forwarded-Host` (hoặc `Host`) + raw path + query; cũng thử `PROCTOR_API_PUBLIC_URL` + path.
+- Dự phòng (frontend gửi): `X-SEB-ConfigKey-JS` = `SafeExamBrowser.security.configKey` (đã băm với URL trang) + `X-SEB-Page-URL` = `location.href`; server kiểm `sha256(page_url + config_key)`, trang phải cùng origin `PROCTOR_PUBLIC_BASE_URL`.
+- Sai/thiếu → `403 {"detail":"SEB_REQUIRED"}`.
+- Config Key (`app/seb.py`): SHA-256 của SEB-JSON (dict plist, bỏ `originatorVersion`, khoá sắp xếp không phân biệt hoa thường, bỏ dict rỗng, không khoảng trắng, không escape). Tính từ đúng file `.seb` do `GET /api/exams/{id}/seb` sinh ra (có `browserMediaCaptureCamera=true`, `browserMediaCaptureMicrophone=true` — đổi cờ micro làm Config Key đổi, cần tải lại `.seb`); giám thị có thể ghi đè bằng key copy từ SEB Config Tool qua `PUT /api/exams/{id}` (`seb_config_key`).
+
+## WS giám thị `/ws/proctor`
+
+- client → server: `{"type":"subscribe","attempts":[id...],"full_rate":[id...]}` (lưới 1 fps, thí sinh đang xem 5 fps); `ping`.
+- server → client (text JSON, trường `type`):
+  `alert` (sự kiện mới, có `event_id`, `label`, `severity`, `cameras` — sự kiện âm thanh là `["mic"]`, `confirmed_multi_view`, ảnh), `alert_end`, `evidence` (`clip`, **`audio`** = đường dẫn WAV, có thể null), `status`, `camera` (kết nối/mất), `verify` (độ tương đồng khuôn mặt), **`pause`** `{attempt_id, reason, pause_count, manual_resume, message, paused_total_s}`, **`resume`** `{attempt_id, pause_count, by, paused_total_s}`.
+- `status` gồm: `active`, `connected`, `fps` {cam}, `skew` {side: `mean_abs_ms`, `max_abs_ms`, `median_abs_ms`, `n`}, **`sync`** {`capture_hz`, `tolerance_ms`, `median_skew_ms`}, **`kbps`** {cam: băng thông nhận đo ở server}, **`client_stats`** {cam: `tier`, `dropped`, `kbps`, `ts`} (bỏ khi cũ hơn 30 s), `live`, `risk`, `latency_ms`, `features`, `baseline`, **`paused`**, **`pause_count`**, **`pause_reason`**, **`pause_manual`**, **`paused_total_s`** (gồm cả lần dừng đang diễn ra), **`audio`** {`db`, `speech`, `vad_ratio`, `noise_db`, `speech_db`, `loud_db`, `speech_loud_db`, `receiving`, `kbps`, `vad`}. Cũng trả qua `GET /api/attempts/{id}/live`.
+- server → client (nhị phân): ảnh xem trực tiếp `struct "<IB"` (attempt_id uint32, camera index 0=main 1=side) + JPEG.
+
+Thí sinh nhận nhắc nhở chung `{"type":"warning","message"}` khi có alert (không lộ chi tiết luật).

@@ -59,15 +59,19 @@ class Analyzer:
         self.timings = ModuleTimings()
 
     @classmethod
-    def load(cls, models_dir: Path, yolo_model: str, yolo_conf: float, device: str, schedule: Schedule) -> Analyzer:
+    def load(cls, models_dir: Path, yolo_model: str, yolo_conf: float, device: str, schedule: Schedule,
+             blendshapes: bool | None = None) -> Analyzer:
         from .face import FaceAnalyzer
         from .landmarks import HandDetector, HeadPoseEstimator
         from .objects import ObjectDetector
 
+        if blendshapes is None:
+            from ..config import get_settings
+            blendshapes = get_settings().face_blendshapes
         yolo_path = models_dir / yolo_model
         an = cls(
             FaceAnalyzer(models_dir),
-            HeadPoseEstimator(models_dir),
+            HeadPoseEstimator(models_dir, blendshapes=blendshapes),
             HandDetector(models_dir),
             ObjectDetector(yolo_path if yolo_path.exists() else yolo_model, yolo_conf, device),
             schedule,
@@ -136,6 +140,8 @@ class Analyzer:
                 ran("pose")
             elif p:
                 obs.pose = p.pose
+            if cam == MAIN:
+                _update_mouth_hist(obs, p if reuse_ok else None)
             if self.hands and due(sch.hands_every, "hands"):
                 obs.hands = self._timed("hands_mediapipe", self.hands.detect, img)
                 ran("hands")
@@ -160,6 +166,25 @@ class Analyzer:
 # ----------------------------------------------------------------------
 PHONE_CONF = 0.40
 BOOK_CONF = 0.45
+# Hướng nhìn tổng hợp = góc đầu + góc mắt: gaze = ±1 tương ứng mắt xoay khoảng bao nhiêu độ
+GAZE_YAW_DEG = 25.0
+GAZE_PITCH_DEG = 20.0
+GAZE_DOWN = -0.4          # gaze_y <= ngưỡng -> mắt nhìn xuống rõ (chưa trừ tư thế chuẩn)
+# Miệng: jawOpen biến thiên (max - min) trong ~1 s vượt ngưỡng -> đang mấp máy/nói
+MOUTH_WINDOW_S = 1.0
+MOUTH_MOVING_RANGE = 0.10
+MOUTH_MIN_SAMPLES = 3
+
+
+def _update_mouth_hist(obs: CameraObservation, prev: CameraObservation | None) -> None:
+    """Giữ chuỗi (ts, jawOpen) trong MOUTH_WINDOW_S giây gần nhất (chỉ thêm khi Face Landmarker vừa chạy)."""
+    hist = list(prev.mouth_hist) if prev is not None else []
+    if "pose" in obs.fresh:
+        if obs.pose is not None and obs.pose.jaw_open is not None:
+            hist.append((obs.ts, float(obs.pose.jaw_open)))
+        else:
+            hist = []  # mất mặt -> chuỗi bị ngắt
+    obs.mouth_hist = [(t, v) for t, v in hist if obs.ts - t <= MOUTH_WINDOW_S + 1e-6]
 
 
 def _hand_near_points(hand: Hand, pts: list[tuple[float, float]], radius: float) -> bool:
@@ -188,11 +213,25 @@ def derive_features(obs: CameraObservation, desk_line: float = 0.62) -> None:
     f["book"] = max((o.conf for o in books), default=0.0)
     f["n_hands"] = len(obs.hands)
 
-    # --- tư thế đầu (chỉ camera chính) ---
-    if obs.pose is not None:
-        f["yaw"], f["pitch"], f["roll"] = obs.pose.yaw, obs.pose.pitch, obs.pose.roll
+    # --- tư thế đầu + hướng nhìn của mắt (chỉ camera chính) ---
+    pose = obs.pose
+    if pose is not None:
+        f["yaw"], f["pitch"], f["roll"] = pose.yaw, pose.pitch, pose.roll
+        f["gaze_x"], f["gaze_y"], f["eyes_closed"] = pose.gaze_x, pose.gaze_y, pose.eyes_closed
+        f["gaze_down"] = None if pose.gaze_y is None else pose.gaze_y <= GAZE_DOWN
+        # Hướng nhìn tổng hợp (độ): mắt không ước lượng được -> chỉ dùng góc đầu
+        f["yaw_eff"] = pose.yaw + GAZE_YAW_DEG * (pose.gaze_x or 0.0)
+        f["pitch_eff"] = pose.pitch + GAZE_PITCH_DEG * (pose.gaze_y or 0.0)
+        f["mouth_open"] = pose.jaw_open
     else:
-        f["yaw"] = f["pitch"] = f["roll"] = None
+        for k in ("yaw", "pitch", "roll", "gaze_x", "gaze_y", "eyes_closed", "gaze_down", "yaw_eff", "pitch_eff", "mouth_open"):
+            f[k] = None
+    # --- miệng mấp máy (camera chính, cần lịch sử jawOpen ~1 s) ---
+    if pose is not None and pose.jaw_open is not None and len(obs.mouth_hist) >= MOUTH_MIN_SAMPLES:
+        vals = [v for _, v in obs.mouth_hist]
+        f["mouth_moving"] = (max(vals) - min(vals)) >= MOUTH_MOVING_RANGE
+    else:
+        f["mouth_moving"] = None
 
     # --- tay gần tai/miệng ---
     near_face = False

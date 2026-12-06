@@ -1,32 +1,77 @@
-// Phát đoạn bằng chứng lưu dưới dạng chuỗi JPEG + manifest.json (chạy được trên mọi trình duyệt).
-import { useEffect, useState } from 'react'
+// Phát đoạn bằng chứng lưu dưới dạng chuỗi JPEG + manifest.json (chạy được trên mọi trình duyệt),
+// kèm đoạn âm thanh WAV cùng khoảng thời gian nếu có. Khi âm thanh đang phát, khung hình bám theo
+// thời điểm của âm thanh (WAV bắt đầu ≈ khung đầu của clip) để nghe/xem đồng bộ.
+import { useEffect, useRef, useState } from 'react'
 import { evidenceUrl } from '../lib/api'
 
-export function ClipPlayer({ clip }: { clip: string }) {
+export function ClipPlayer({ clip, audio }: { clip: string; audio?: string | null }) {
   const [frames, setFrames] = useState<{ file: string; ts: number }[]>([])
   const [fps, setFps] = useState(5)
   const [i, setI] = useState(0)
   const [playing, setPlaying] = useState(true)
+  const aRef = useRef<HTMLAudioElement>(null)
 
   useEffect(() => {
     fetch(evidenceUrl(clip)).then((r) => r.json()).then((m) => { setFrames(m.frames); setFps(m.fps); setI(0) }).catch(() => setFrames([]))
   }, [clip])
 
+  const rel = (k: number) => (frames.length ? frames[k].ts - frames[0].ts : 0)
+  const frameAt = (sec: number) => {
+    let k = 0
+    while (k + 1 < frames.length && rel(k + 1) <= sec) k++
+    return k
+  }
+
   useEffect(() => {
     if (!playing || !frames.length) return
-    const t = window.setInterval(() => setI((x) => (x + 1) % frames.length), 1000 / fps)
+    const t = window.setInterval(() => {
+      const a = aRef.current
+      if (a && !a.paused && !a.ended) setI(frameAt(a.currentTime))
+      else setI((x) => (x + 1) % frames.length)
+    }, 1000 / fps)
     return () => window.clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, frames, fps])
+
+  function toggle() {
+    const a = aRef.current
+    if (playing) { setPlaying(false); a?.pause(); return }
+    setPlaying(true)
+    if (a) {
+      a.currentTime = Math.max(0, rel(i))
+      void a.play().catch(() => undefined)
+    }
+  }
+
+  function seek(k: number) {
+    setPlaying(false)
+    setI(k)
+    const a = aRef.current
+    if (a) { a.pause(); a.currentTime = Math.max(0, rel(k)) }
+  }
 
   if (!frames.length) return <p className="muted">Đang chuẩn bị đoạn video…</p>
   return (
     <div>
       <img src={evidenceUrl(`${clip}/${frames[i].file}`)} style={{ width: '100%', borderRadius: 8, background: '#000' }} alt="clip" />
       <div className="row">
-        <button className="small" onClick={() => setPlaying(!playing)}>{playing ? 'Tạm dừng' : 'Phát'}</button>
-        <input type="range" min={0} max={frames.length - 1} value={i} onChange={(e) => { setPlaying(false); setI(Number(e.target.value)) }} style={{ flex: 1 }} />
+        <button className="small" onClick={toggle}>{playing ? 'Tạm dừng' : 'Phát'}</button>
+        <input type="range" min={0} max={frames.length - 1} value={i} onChange={(e) => seek(Number(e.target.value))} style={{ flex: 1 }} />
         <a href={evidenceUrl(`${clip}/clip.mp4`)} className="muted">Tải mp4</a>
       </div>
+      {audio && (
+        <div className="row" style={{ marginTop: 4 }}>
+          <span className="muted" style={{ fontSize: 12 }}>Âm thanh</span>
+          <audio ref={aRef} controls preload="metadata" src={evidenceUrl(audio)} style={{ flex: 1, height: 32 }}
+            onPlay={(e) => {
+              const a = e.currentTarget
+              if (Math.abs(a.currentTime - rel(i)) > 0.3 && !playing) a.currentTime = Math.max(0, rel(i))
+              setPlaying(true)
+            }}
+            onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+          <a href={evidenceUrl(audio)} className="muted">Tải WAV</a>
+        </div>
+      )}
     </div>
   )
 }

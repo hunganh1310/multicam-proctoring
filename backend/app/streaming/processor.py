@@ -4,10 +4,14 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 
 import numpy as np
 
+from ..audio.analysis import VoiceDetector
+from ..audio.buffer import AudioChunk, AudioRingBuffer
+from ..audio.monitor import AUDIO_EVENT_TYPES, AudioAction, AudioMonitor, AudioProfile
 from ..config import Settings
 from ..cv.analyzer import Analyzer
 from ..cv.types import CameraObservation
@@ -18,6 +22,11 @@ from .frames import Frame, RingBuffer
 from .sync import CAMERAS, MAIN, SIDE, FrameSynchronizer
 
 log = logging.getLogger(__name__)
+
+# Gói âm thanh chờ CV xử lý tới cùng mốc thời gian (để lấy `mouth_moving` tương ứng) tối đa bấy nhiêu giây
+AUDIO_HOLD_S = 1.0
+MOUTH_MATCH_S = 0.6     # dung sai ghép gói âm thanh với quan sát camera chính
+AUDIO_RECEIVING_S = 3.0
 
 
 class AttemptProcessor:
@@ -33,6 +42,10 @@ class AttemptProcessor:
         emit: Callable[[dict], None] | None = None,
         persist_alert: Callable[[Alert, str | None], int | None] | None = None,
         persist_update: Callable[[Alert], None] | None = None,
+        audio_profile: dict | None = None,
+        pause_state: tuple[float | None, float, int] = (None, 0.0, 0),
+        persist_pause: Callable[[dict], None] | None = None,
+        notify_candidate: Callable[[dict], None] | None = None,
     ) -> None:
         self.attempt_id = attempt_id
         self.s = settings
@@ -43,7 +56,7 @@ class AttemptProcessor:
         self.persist_alert = persist_alert
         self.persist_update = persist_update
         self.buffers = {c: RingBuffer(settings.ring_seconds) for c in CAMERAS}
-        self.sync = FrameSynchronizer(self.buffers, settings.sync_tolerance_ms / 1000.0)
+        self.sync = FrameSynchronizer(self.buffers, settings.sync_tolerance_s)
         self.engine = RiskEngine(
             on_alert=self._on_alert, on_end=self._on_end, verify_threshold=settings.verify_threshold
         )
@@ -52,8 +65,26 @@ class AttemptProcessor:
         )
         self.raw = RawRecorder(settings.recordings_dir, attempt_id) if record_raw else None
         self.connected: dict[str, bool] = {c: False for c in CAMERAS}
+        # Thống kê do client tự báo qua {"type":"stats_client"} (bậc chất lượng, mốc bị bỏ, kbps)
+        self.client_stats: dict[str, dict] = {}
         self._lost_flag: dict[str, bool] = {c: False for c in CAMERAS}
-        self.active = False            # chỉ phân tích khi đang làm bài
+        self._active = False           # chỉ phân tích khi đang làm bài
+        self._active_since: float | None = None
+        self._main_connected_at: float | None = None
+        # --- âm thanh (gói AUD1 trên WS camera chính) ---
+        self.audio = AudioRingBuffer(settings.ring_seconds)
+        self._audio_pending: deque[AudioChunk] = deque()
+        self.vad = VoiceDetector()     # chỉ dùng trong luồng xử lý
+        self.last_audio: AudioChunk | None = None
+        self._main_hist: deque[tuple[float, bool | None, bool | None]] = deque(maxlen=60)
+        self._audio_lock = threading.RLock()
+        paused_at, paused_total, pause_count = pause_state
+        self.paused_at: float | None = paused_at          # epoch giây (đồng hồ server)
+        self.paused_total_s = float(paused_total or 0.0)
+        self.monitor = AudioMonitor(AudioProfile.from_json(audio_profile), paused=paused_at is not None,
+                                    pause_count=int(pause_count or 0))
+        self.persist_pause = persist_pause
+        self.notify_candidate = notify_candidate or (lambda m: None)
         self.tick = 0
         self.last_obs: dict[str, CameraObservation] = {}
         self.last_latency_ms = 0.0
@@ -63,15 +94,61 @@ class AttemptProcessor:
         self._last_status_emit = 0.0
 
     # ------------------------------------------------------------------
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    @active.setter
+    def active(self, v: bool) -> None:
+        if v and not self._active:
+            self._active_since = time.time()
+        self._active = bool(v)
+
+    def push_audio(self, c: AudioChunk) -> None:
+        """Gọi từ event loop (WS): chỉ đưa vào buffer + hàng đợi, phân tích ở luồng xử lý."""
+        self.audio.push(c)
+        self._audio_pending.append(c)
+
+    def set_audio_profile(self, profile: AudioProfile) -> None:
+        with self._audio_lock:
+            self.monitor.profile = profile
+
     def push_frame(self, f: Frame) -> None:
         self.buffers[f.camera].push(f)
         if self.raw is not None and self.active:
             self.raw.write(f)
 
+    def set_client_stats(self, cam: str, msg: dict) -> None:
+        """Lưu thống kê client gửi lên (đã lọc trường, chỉ nhận số/chuỗi ngắn)."""
+        out: dict = {"ts": time.time()}
+        for k in ("tier", "dropped", "kbps", "width", "quality", "hz"):
+            v = msg.get(k)
+            if isinstance(v, bool):
+                continue
+            if isinstance(v, (int, float)):
+                out[k] = round(float(v), 2) if isinstance(v, float) else v
+            elif isinstance(v, str) and len(v) <= 32:
+                out[k] = v
+        self.client_stats[cam] = out
+
+    def kbps(self, window: float = 3.0) -> dict[str, float]:
+        """Băng thông nhận thực tế mỗi camera (kbit/s) trong `window` giây gần nhất."""
+        out = {}
+        for c, b in self.buffers.items():
+            f = b.latest()
+            if f is None:
+                out[c] = 0.0
+                continue
+            n = sum(len(x.jpeg) for x in b.between(f.ts - window, f.ts))
+            out[c] = round(n * 8 / 1000.0 / window, 1)
+        return out
+
     def set_connected(self, cam: str, ok: bool) -> None:
         self.connected[cam] = ok
         if ok:
             self._lost_flag[cam] = False
+            if cam == MAIN:
+                self._main_connected_at = time.time()
         elif self.active and not self._lost_flag[cam]:
             self._lost_flag[cam] = True
             self.engine.instant("CAMERA_LOST", time.time(), {"camera": cam, "reason": "disconnect"}, cameras=[cam])
@@ -102,6 +179,10 @@ class AttemptProcessor:
                     self._emit_status(time.time())
             except Exception:
                 log.exception("pipeline lỗi (attempt %s)", self.attempt_id)
+            try:
+                self.process_audio(time.time())
+            except Exception:
+                log.exception("xử lý âm thanh lỗi (attempt %s)", self.attempt_id)
             dt = time.perf_counter() - t0
             self._stop.wait(max(0.005, period - dt))
 
@@ -129,6 +210,11 @@ class AttemptProcessor:
                 self.emit({"type": "verify", "attempt_id": self.attempt_id, "similarity": round(sim, 3)})
                 self.engine.verification(synced.ts, sim)
         self.engine.update(synced.ts, obs)
+        m = obs.get(MAIN)
+        if m is not None and m.available:
+            self._main_hist.append((synced.ts, m.feats.get("face_present"), m.feats.get("mouth_moving")))
+        else:
+            self._main_hist.append((synced.ts, None, None))
         self.last_obs = obs
         self.last_latency_ms = (time.time() - synced.ts) * 1000.0 if synced.ts > 1e9 else 0.0
         self._emit_status(now)
@@ -145,14 +231,126 @@ class AttemptProcessor:
             elif (now - f.recv_ts) * 1000 <= self.s.stale_ms:
                 self._lost_flag[cam] = False
 
+    # ------------------------------------------------------------------ âm thanh
+    def _mouth_at(self, t: float) -> tuple[bool | None, bool | None]:
+        """(face_present, mouth_moving) của camera chính gần thời điểm t nhất; không có -> (None, None)."""
+        best, best_d = (None, None), MOUTH_MATCH_S
+        for ts, face, mouth in reversed(self._main_hist):
+            d = abs(ts - t)
+            if d <= best_d:
+                best, best_d = (face, mouth), d
+            elif ts < t - MOUTH_MATCH_S:
+                break
+        return best
+
+    def process_audio(self, now: float) -> None:
+        """Phân tích các gói âm thanh đang chờ (dBFS + VAD) và chạy luật âm thanh khi đang thi."""
+        last_obs_ts = self._main_hist[-1][0] if self._main_hist else None
+        while self._audio_pending:
+            c = self._audio_pending[0]
+            # chờ CV xử lý tới cùng mốc để có mouth_moving tương ứng (tối đa AUDIO_HOLD_S)
+            if (self.active and self.analyzer is not None and last_obs_ts is not None
+                    and c.end_ts > last_obs_ts + 0.3 and now - c.recv_ts < AUDIO_HOLD_S):
+                break
+            self._audio_pending.popleft()
+            c.db, c.speech, c.vad_ratio = self.vad.analyze(c.pcm, c.rate, self.monitor.profile.noise_db)
+            self.last_audio = c
+            if not self.active:
+                continue
+            face, mouth = self._mouth_at(c.ts + c.duration / 2)
+            c.extra = {"face_present": face, "mouth_moving": mouth}
+            with self._audio_lock:
+                acts = self.monitor.update(c.ts, c.duration, c.db, c.speech, face, mouth)
+                self._apply_audio(acts)
+        if self.active and self.connected[MAIN]:
+            since = max(self._active_since or now, self._main_connected_at or 0.0)
+            with self._audio_lock:
+                self._apply_audio(self.monitor.check_mic(now, self.audio.last_recv, since))
+
+    def _apply_audio(self, acts: list[AudioAction]) -> None:
+        for act in acts:
+            if act.kind == "event":
+                self.engine.instant(act.type, act.ts, {**act.details, "since": act.start_ts}, cameras=["mic"])
+            elif act.kind == "pause":
+                self._set_paused(True, act)
+            elif act.kind == "resume":
+                self._set_paused(False, act)
+
+    def _set_paused(self, paused: bool, act: AudioAction) -> None:
+        now = time.time()
+        if paused:
+            self.paused_at = now
+        else:
+            if self.paused_at is not None:
+                self.paused_total_s += max(0.0, now - self.paused_at)
+            self.paused_at = None
+        if self.persist_pause:
+            try:
+                self.persist_pause({"paused_at": self.paused_at, "paused_total_s": self.paused_total_s,
+                                    "pause_count": self.monitor.pause_count})
+            except Exception:
+                log.exception("lưu trạng thái tạm dừng thất bại")
+        msg = self.pause_message()
+        if not paused:
+            msg["by"] = act.type
+        self.notify_candidate(msg)
+        self.emit({**msg, "attempt_id": self.attempt_id, "paused_total_s": round(self.paused_total_s, 1)})
+        log.info("Lượt thi %s: %s (%s, lần %d)", self.attempt_id, "TẠM DỪNG" if paused else "TIẾP TỤC",
+                 act.type, self.monitor.pause_count)
+
+    def pause_message(self) -> dict:
+        """Thông điệp gửi thí sinh về trạng thái tạm dừng hiện tại."""
+        m = self.monitor
+        if m.paused:
+            return {"type": "pause", "reason": m.pause_reason or "LOUD_NOISE", "pause_count": m.pause_count,
+                    "manual_resume": m.manual,
+                    "message": ("Bài thi tạm dừng do tiếng ồn lớn. " +
+                                ("Vui lòng chờ giám thị cho phép tiếp tục." if m.manual
+                                 else "Bài thi sẽ tự tiếp tục khi yên lặng 5 giây."))}
+        return {"type": "resume", "pause_count": m.pause_count}
+
+    def manual_resume(self) -> bool:
+        """Giám thị cho tiếp tục (gọi từ luồng request). False nếu không đang dừng."""
+        with self._audio_lock:
+            act = self.monitor.manual_resume(time.time())
+            if act is None:
+                return False
+            self._set_paused(False, act)
+            return True
+
+    def audio_status(self) -> dict:
+        c = self.last_audio
+        p = self.monitor.profile
+        last = self.audio.last_recv
+        return {
+            "db": round(c.db, 1) if c is not None and c.db is not None else None,
+            "speech": c.speech if c is not None else None,
+            "vad_ratio": c.vad_ratio if c is not None else None,
+            **p.to_dict(),
+            "receiving": last is not None and time.time() - last < AUDIO_RECEIVING_S,
+            "kbps": self.audio.kbps() if last is not None and time.time() - last < AUDIO_RECEIVING_S else 0.0,
+            "vad": self.vad.backend,
+        }
+
     # ------------------------------------------------------------------
     def _on_alert(self, a: Alert) -> None:
         name = f"ev_{int(a.alert_ts * 1000)}_{a.type.lower()}"
         frames = self.sync.at(a.alert_ts).frames if a.tier != "instant" else {c: self.buffers[c].latest() for c in CAMERAS}
+        is_audio = a.type in AUDIO_EVENT_TYPES
+        note = ""
+        if is_audio:
+            d = a.details
+            note = f"MIC {a.type}"
+            if d.get("db") is not None:
+                note += f"  {d['db']:+.0f} dBFS"
+            if d.get("threshold_db") is not None:
+                note += f" (thr {d['threshold_db']:+.0f})"
+            if d.get("duration_s") is not None:
+                note += f"  {d['duration_s']:.1f}s"
         snap = None
         try:
             if any(frames.values()):
-                snap = self.evidence.snapshot(name, frames, self.last_obs, self.desk_line)
+                snap = self.evidence.snapshot(name, frames, self.last_obs, self.desk_line, note)
         except Exception:
             log.exception("lưu ảnh bằng chứng thất bại")
         if self.persist_alert:
@@ -174,13 +372,19 @@ class AttemptProcessor:
             "risk": self.engine.risk_score(self.engine.alerts),
         }
         self.emit(msg)
-        if a.tier != "instant" or a.type == "IDENTITY_MISMATCH":
-            def done(rel: str | None, a=a):
-                if self.persist_update and rel:
-                    a.details["clip"] = rel
+        if a.tier != "instant" or a.type == "IDENTITY_MISMATCH" or is_audio:
+            def done(rel: str | None, wav: str | None = None, a=a):
+                if self.persist_update and (rel or wav):
+                    if rel:
+                        a.details["clip"] = rel
+                    if wav:
+                        a.details["audio"] = wav
                     self.persist_update(a)
-                self.emit({"type": "evidence", "attempt_id": self.attempt_id, "event_id": a.db_id, "clip": rel})
-            self.evidence.schedule_clip(name, self.buffers, a.alert_ts, a.start_ts, done)
+                self.emit({"type": "evidence", "attempt_id": self.attempt_id, "event_id": a.db_id, "clip": rel,
+                           "audio": wav})
+            # Sự kiện âm thanh: cửa sổ [−5 s, +3 s] quanh thời điểm phát; sự kiện hình ảnh cũng kèm WAV cùng khoảng
+            self.evidence.schedule_clip(name, self.buffers, a.alert_ts, a.alert_ts if is_audio else a.start_ts, done,
+                                        audio=self.audio)
 
     def _on_end(self, a: Alert) -> None:
         if self.persist_update:
@@ -190,18 +394,33 @@ class AttemptProcessor:
     # ------------------------------------------------------------------
     def status(self) -> dict:
         feats = {c: {k: v for k, v in o.feats.items() if k != "image_diag"} for c, o in self.last_obs.items() if o.available}
+        skew = self.sync.skew_stats()
         return {
             "attempt_id": self.attempt_id,
             "active": self.active,
             "desk_line": self.desk_line,
             "connected": self.connected,
             "fps": {c: round(b.fps(), 1) for c, b in self.buffers.items()},
-            "skew": self.sync.skew_stats(),
+            "skew": skew,
+            "sync": {
+                "capture_hz": self.s.effective_capture_hz,
+                "tolerance_ms": round(self.sync.tolerance * 1000.0, 1),
+                # trung vị |ts_side - ts_main| của các cặp đã ghép (ms); None nếu chưa có cặp nào
+                "median_skew_ms": skew.get(SIDE, {}).get("median_abs_ms"),
+            },
+            "kbps": self.kbps(),
+            "client_stats": {c: v for c, v in self.client_stats.items() if time.time() - v["ts"] < 30},
             "live": self.engine.live_status(),
             "risk": self.engine.risk_score(self.engine.alerts),
             "latency_ms": round(self.last_latency_ms, 1),
             "features": feats,
             "baseline": {"yaw": self.engine.ctx.base_yaw, "pitch": self.engine.ctx.base_pitch},
+            "paused": self.monitor.paused,
+            "pause_count": self.monitor.pause_count,
+            "pause_reason": self.monitor.pause_reason,
+            "pause_manual": self.monitor.manual,
+            "paused_total_s": round(self.paused_total_s + (time.time() - self.paused_at if self.paused_at else 0.0), 1),
+            "audio": self.audio_status(),
         }
 
     def _emit_status(self, now: float) -> None:

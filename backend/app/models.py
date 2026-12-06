@@ -70,6 +70,9 @@ class Exam(Base):
     shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Safe Exam Browser: Config Key (hex 64 ký tự) và mật khẩu thoát SEB (tuỳ chọn)
+    seb_config_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    seb_quit_password: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     questions: Mapped[list[Question]] = relationship(
         back_populates="exam", cascade="all, delete-orphan", order_by="Question.order"
@@ -118,10 +121,19 @@ class Attempt(Base):
     # Đường "mép bàn" trên camera phụ (tỷ lệ chiều cao 0..1)
     desk_line: Mapped[float] = mapped_column(Float, default=0.62)
     question_order: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # Thời điểm thí sinh đồng ý cho ghi hình/xử lý dữ liệu (bắt buộc trước khi bắt đầu)
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     risk_score: Mapped[float] = mapped_column(Float, default=0.0)
+    # Tạm dừng do ồn (giám sát âm thanh): đang dừng từ `paused_at`; tổng thời gian đã dừng (giây)
+    # được cộng vào hạn nộp; `pause_count` = số lần đã dừng (lần thứ 4 trở đi chờ giám thị).
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_total_s: Mapped[float] = mapped_column(Float, default=0.0)
+    pause_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Hồ sơ hiệu chỉnh âm thanh do client đo: {"noise_db", "speech_db", ...}
+    audio_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     exam: Mapped[Exam] = relationship()
     user: Mapped[User] = relationship()
@@ -160,6 +172,7 @@ class Event(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     evidence_image: Mapped[str | None] = mapped_column(String(256), nullable=True)
     evidence_clip: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    evidence_audio: Mapped[str | None] = mapped_column(String(256), nullable=True)  # WAV PCM16 8 kHz
     status: Mapped[EventStatus] = mapped_column(Enum(EventStatus), default=EventStatus.open)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     review_note: Mapped[str] = mapped_column(Text, default="")

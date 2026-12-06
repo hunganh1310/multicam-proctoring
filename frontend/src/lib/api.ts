@@ -20,12 +20,75 @@ export function setSession(s: { token: string; user: User } | null) {
 }
 export const token = () => getSession()?.token ?? ''
 
+// ---------------------------------------------------------------- địa chỉ backend
+// VITE_API_BASE rỗng = cùng origin (dev qua proxy vite, hoặc backend phục vụ dist). Production (Vercel):
+// trỏ tới domain API, mọi fetch/ảnh/WebSocket đều dựng từ đây.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').trim().replace(/\/+$/, '')
+
+/** URL tuyệt đối (hoặc tương đối nếu cùng origin) cho đường dẫn `/api/...`. */
+export const apiUrl = (path: string) => `${API_BASE}${path}`
+
+/** URL WebSocket cho đường dẫn `/ws/...` (http→ws, https→wss). */
+export function wsUrl(path: string) {
+  if (API_BASE) return API_BASE.replace(/^http(s?):\/\//i, (_m, s) => `ws${s}://`) + path
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${location.host}${path}`
+}
+
+// ---------------------------------------------------------------- Safe Exam Browser
+// SEB tự thêm header X-SafeExamBrowser-ConfigKeyHash. Dự phòng: gửi Config Key mà SEB tính cho URL trang
+// hiện tại (JS API `SafeExamBrowser.security`) + URL trang; server kiểm sha256(page_url + config_key).
+let sebCache: { url: string; key: string } | null = null
+
+/** URL trang hiện tại, bỏ fragment. */
+const pageUrl = () => location.href.split('#')[0]
+
+/** Đang chạy trong SEB (có JS API) hay không. */
+export const inSeb = () => !!(window as any).SafeExamBrowser?.security
+
+async function sebHeaders(): Promise<Record<string, string>> {
+  const sec = (window as any).SafeExamBrowser?.security
+  if (!sec) return {}
+  const url = pageUrl()
+  if (sebCache?.url !== url) {
+    // SPA đổi URL bằng history API: yêu cầu SEB tính lại key cho URL mới (nếu bản SEB hỗ trợ).
+    if (typeof sec.updateKeys === 'function') {
+      await new Promise<void>((resolve) => {
+        let done = false
+        const finish = () => { if (!done) { done = true; resolve() } }
+        try { sec.updateKeys(finish) } catch { finish() }
+        window.setTimeout(finish, 800)
+      })
+    }
+    const key = typeof sec.configKey === 'string' ? sec.configKey : ''
+    sebCache = key ? { url, key } : null
+  }
+  return sebCache ? { 'X-SEB-ConfigKey-JS': sebCache.key, 'X-SEB-Page-URL': url } : {}
+}
+
+type SebListener = () => void
+const sebListeners = new Set<SebListener>()
+/** Đăng ký nhận thông báo khi server trả 403 SEB_REQUIRED (App hiển thị trang hướng dẫn). */
+export function onSebRequired(l: SebListener) { sebListeners.add(l); return () => { sebListeners.delete(l) } }
+
+// ---------------------------------------------------------------- REST
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  /** `detail` dạng chuỗi của FastAPI (vd `SEB_REQUIRED`, `CONSENT_REQUIRED`). */
+  code: string
+  constructor(public status: number, message: string, public retryAfter?: number) {
+    super(message)
+    this.code = message
+  }
 }
 
 export async function api<T = any>(path: string, opts: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { ...(opts.headers as Record<string, string>) }
+  const res = await apiFetch(path, opts)
+  return res.json()
+}
+
+/** fetch kèm JWT + header SEB; ném ApiError nếu lỗi. Trả Response để đọc header/blob. */
+export async function apiFetch(path: string, opts: RequestInit & { json?: unknown } = {}): Promise<Response> {
+  const headers: Record<string, string> = { ...(await sebHeaders()), ...(opts.headers as Record<string, string>) }
   const t = token()
   if (t) headers.Authorization = `Bearer ${t}`
   let body = opts.body
@@ -33,17 +96,27 @@ export async function api<T = any>(path: string, opts: RequestInit & { json?: un
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(opts.json)
   }
-  const res = await fetch(path, { ...opts, headers, body })
+  let res: Response
+  try {
+    res = await fetch(apiUrl(path), { ...opts, headers, body })
+  } catch {
+    throw new ApiError(0, 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.')
+  }
   if (!res.ok) {
     let msg = res.statusText
     try {
       const j = await res.json()
-      msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+      if (typeof j.detail === 'string') msg = j.detail
+      else if (Array.isArray(j.detail)) msg = j.detail.map((d: any) => d.msg ?? JSON.stringify(d)).join('; ')
+      else msg = JSON.stringify(j.detail)
     } catch { /* không phải JSON */ }
     if (res.status === 401) setSession(null)
-    throw new ApiError(res.status, msg)
+    const ra = Number(res.headers.get('Retry-After'))
+    const err = new ApiError(res.status, msg, Number.isFinite(ra) && ra > 0 ? ra : undefined)
+    if (res.status === 403 && msg === 'SEB_REQUIRED') sebListeners.forEach((l) => l())
+    throw err
   }
-  return res.json()
+  return res
 }
 
 export function uploadBlob<T = any>(path: string, blob: Blob, name = 'image.jpg') {
@@ -52,19 +125,15 @@ export function uploadBlob<T = any>(path: string, blob: Blob, name = 'image.jpg'
   return api<T>(path, { method: 'POST', body: fd })
 }
 
-export const evidenceUrl = (rel: string) => `/api/files/evidence/${rel}?token=${encodeURIComponent(token())}`
-
-export function wsUrl(path: string) {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}${path}`
-}
-
+export const evidenceUrl = (rel: string) => apiUrl(`/api/files/evidence/${rel}?token=${encodeURIComponent(token())}`)
 export const EVENT_LABELS: Record<string, string> = {
   ABSENT: 'Vắng mặt',
   MULTI_PERSON: 'Người thứ hai',
   PHONE: 'Điện thoại',
   BOOK: 'Sách/tài liệu',
-  LOOK_AWAY: 'Quay đầu/nhìn ra ngoài',
+  LOOK_AWAY: 'Quay đầu/liếc mắt ra ngoài lâu',
+  LOOK_DOWN: 'Nhìn xuống dưới bàn/đùi lâu',
+  GAZE_REPEATED: 'Liếc mắt ra ngoài lặp lại',
   HAND_NEAR_FACE: 'Tay lên tai/miệng',
   HANDS_OFF_DESK: 'Tay dưới gầm bàn',
   HOLDING_OBJECT: 'Cầm vật thể',
@@ -72,6 +141,14 @@ export const EVENT_LABELS: Record<string, string> = {
   TAB_SWITCH: 'Rời tab',
   FULLSCREEN_EXIT: 'Thoát toàn màn hình',
   CAMERA_LOST: 'Mất camera',
+  LOUD_NOISE: 'Tiếng ồn lớn (tạm dừng bài thi)',
+  LOUD_SPEECH: 'Nói to (nhắc chỉ đọc nhỏ)',
+  OTHER_VOICE: 'Có giọng nói nhưng thí sinh không mấp máy miệng',
+  MIC_LOST: 'Mất tín hiệu micro',
 }
+
+/** Tên hiển thị của camera trong danh sách camera của sự kiện. */
+export const CAMERA_LABELS: Record<string, string> = { main: 'webcam', side: 'điện thoại', mic: 'micro' }
+export const camLabel = (cams: string[]) => cams.map((c) => CAMERA_LABELS[c] ?? c).join(', ')
 
 export const fmtTime = (ts: number) => new Date(ts * 1000).toLocaleTimeString('vi-VN')

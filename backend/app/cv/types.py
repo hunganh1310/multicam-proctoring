@@ -25,6 +25,12 @@ class HeadPose:
     ear_l: tuple[float, float] = (0, 0)
     ear_r: tuple[float, float] = (0, 0)
     face_width: float = 0.0
+    # Hướng nhìn của mắt (cv/gaze.py); None khi không ước lượng được
+    gaze_x: float | None = None   # [-1, 1], dương = mắt nhìn sang phải ảnh
+    gaze_y: float | None = None   # [-1, 1], dương = mắt nhìn lên
+    eyes_closed: bool | None = None
+    blink: float | None = None    # eyeBlink trung bình (0..1)
+    jaw_open: float | None = None  # blendshape jawOpen (0..1)
 
 
 @dataclass
@@ -75,6 +81,8 @@ class CameraObservation:
     last_run: dict[str, int] = field(default_factory=dict)
     # Các đặc trưng suy diễn (được điền bởi analyzer.derive_features)
     feats: dict[str, float | bool | int | None] = field(default_factory=dict)
+    # Lịch sử ngắn (ts, jawOpen) của camera chính để suy ra `mouth_moving`
+    mouth_hist: list[tuple[float, float]] = field(default_factory=list)
 
     def objs(self, cls: str) -> list[ObjDet]:
         return [o for o in self.objects if o.cls == cls]

@@ -32,10 +32,21 @@ cái trước cả hai camera** để đồng bộ; đo thời điểm vỗ tay 
 | `MULTI_PERSON` | Người thứ hai | Một người khác bước vào phía sau/bên cạnh |
 | `PHONE` | Dùng điện thoại | Cầm điện thoại xem trên bàn / dưới bàn |
 | `BOOK` | Xem sách/tài liệu | Mở sách, tờ giấy ghi chú trên bàn |
-| `LOOK_AWAY` | Nhìn ra ngoài lâu | Quay đầu sang trái/phải hoặc nhìn xuống ≥ 5 s |
+| `LOOK_DOWN` | Nhìn xuống dưới bàn/đùi lâu | Cúi đầu và/hoặc liếc mắt xuống đùi, gầm bàn ≥ 6 s (có thể kèm tay dưới bàn) |
+| `LOOK_AWAY` | Quay đầu/liếc mắt ra ngoài lâu | Quay đầu hoặc chỉ liếc mắt sang trái/phải, nhìn lên ≥ 5 s |
 | `HAND_NEAR_FACE` | Tay lên tai/miệng | Giả vờ nghe tai nghe, che miệng nói |
 | `HANDS_OFF_DESK` | Tay dưới gầm bàn | Đưa tay xuống dưới mép bàn ≥ 6 s |
 | `HOLDING_OBJECT` | Cầm vật thể | Cầm điện thoại/giấy trong tay |
+| `GAZE_REPEATED` | Liếc mắt ra ngoài lặp lại | Liếc nhanh (0,3–2 s) sang bên hoặc xuống rồi quay lại màn hình, ≥ 5 lần trong 30 s; gán nhãn cả đoạn |
+
+Lưu ý: từ phiên bản dùng hướng nhìn mắt, nhìn xuống tách khỏi `LOOK_AWAY` thành `LOOK_DOWN`
+(góc tổng hợp = góc đầu + góc mắt, so với tư thế chuẩn 10 mẫu đầu). Nhãn cũ dạng `LOOK_AWAY`
+cho đoạn cúi xuống cần đổi thành `LOOK_DOWN`. Đổi đặc trưng trong `cv/` (gaze, miệng) thì phải
+chạy lại `run_offline` **không** `--reuse` vì `obs.pkl` cũ không có `gaze_*`/`yaw_eff`/`pitch_eff`
+(khi thiếu, luật tự lùi về chỉ dùng góc đầu).
+
+Đoạn bình thường nên có cho `LOOK_DOWN`: nhìn bàn phím, viết giấy nháp với hai tay trên bàn
+(camera phụ phải thấy được hai tay để phản bác).
 
 Mỗi kịch bản nên có **cả các đoạn "bình thường dễ gây nhầm"** để đo báo động nhầm: cúi xuống
 nghĩ, chống cằm, uống nước, gãi đầu, nhìn lên trần nhà suy nghĩ, ánh sáng thay đổi...

@@ -1,9 +1,10 @@
 """Tạo dữ liệu mặc định: tài khoản giám thị + (tùy chọn) ca thi demo."""
 from __future__ import annotations
 
-import os
+import sys
 
 from .auth import hash_password
+from .config import get_settings
 from .db import SessionLocal, init_db
 from .models import Exam, ExamCandidate, Question, Role, User
 
@@ -18,15 +19,18 @@ DEMO_QUESTIONS = [
 
 
 def ensure_default_users() -> None:
+    """Tạo 1 tài khoản giám thị từ PROCTOR_ADMIN_USER / PROCTOR_ADMIN_PASSWORD nếu chưa có giám thị nào."""
+    s = get_settings()
     with SessionLocal() as db:
         if not db.query(User).filter(User.role == Role.proctor).first():
-            db.add(User(username=os.getenv("PROCTOR_ADMIN_USER", "giamthi"),
-                        password_hash=hash_password(os.getenv("PROCTOR_ADMIN_PASSWORD", "giamthi123")),
+            db.add(User(username=s.admin_user, password_hash=hash_password(s.admin_password),
                         full_name="Giám thị", role=Role.proctor))
             db.commit()
 
 
 def seed_demo() -> None:
+    if get_settings().is_production:
+        sys.exit("Từ chối tạo dữ liệu demo khi APP_ENV=production (tài khoản sv01..sv03 mật khẩu yếu).")
     init_db()
     ensure_default_users()
     with SessionLocal() as db:

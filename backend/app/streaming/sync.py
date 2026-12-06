@@ -90,5 +90,7 @@ class FrameSynchronizer:
         for cam, h in self.skews.items():
             if h:
                 ab = [abs(x) for x in h]
-                out[cam] = {"mean_abs_ms": statistics.fmean(ab), "max_abs_ms": max(ab), "n": len(h)}
+                recent = ab[-100:]  # trung vị trên ~20 s gần nhất (5 Hz) để phản ánh tình trạng hiện tại
+                out[cam] = {"mean_abs_ms": statistics.fmean(ab), "max_abs_ms": max(ab), "n": len(h),
+                            "median_abs_ms": round(statistics.median(recent), 1)}
         return out

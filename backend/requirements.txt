@@ -10,3 +10,4 @@ mediapipe>=0.10.14
 ultralytics>=8.3
 psutil>=5.9
 cryptography>=42
+webrtcvad-wheels>=2.0.14  # VAD cho giám sát âm thanh (có wheel Windows/Linux); thiếu thì tự dùng VAD năng lượng

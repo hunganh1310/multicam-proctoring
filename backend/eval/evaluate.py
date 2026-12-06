@@ -23,10 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.risk.rules import RULES  # noqa: E402
+from app.risk.rules import PATTERN_LABELS, RULES  # noqa: E402
 
-BEHAVIORS = [r.type for r in RULES]
-LABEL_VI = {r.type: r.label for r in RULES}
+# Hành vi được chấm = các luật theo thời gian + sự kiện theo mẫu (GAZE_REPEATED)
+BEHAVIORS = [r.type for r in RULES] + list(PATTERN_LABELS)
+LABEL_VI = {r.type: r.label for r in RULES} | {k: v[0] for k, v in PATTERN_LABELS.items()}
 TOL_BEFORE = 1.0
 TOL_AFTER = 3.0
 
@@ -171,7 +172,7 @@ def to_latex(agg: dict, out: Path) -> None:
             f"2 camera (webcam + điện thoại) & {t2['fp']} & {t2['fa_per_min']:.2f} & {fmt(t2['latency_mean'])} \\\\\n",
             encoding="utf-8")
     if "perf" in agg:
-        names = {"face_yunet": "YuNet (phát hiện mặt)", "face_sface": "SFace (xác thực)", "headpose_mediapipe": "Face Landmarker (head pose)",
+        names = {"face_yunet": "YuNet (phát hiện mặt)", "face_sface": "SFace (xác thực)", "headpose_mediapipe": "Face Landmarker (head pose + gaze)",
                  "hands_mediapipe": "Hand Landmarker", "yolo": "YOLO11n", "pipeline_total": "Toàn bộ một vòng (2 camera)"}
         rows = [f"{names.get(k, k)} & {v['mean']:.1f} & {v['p95']:.1f} \\\\" for k, v in sorted(agg["perf"]["modules"].items())]
         (out / "hieu_nang_module.tex").write_text("% Sinh tự động bởi eval/evaluate.py\n" + "\n".join(rows) + "\n", encoding="utf-8")

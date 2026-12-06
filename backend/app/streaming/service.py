@@ -7,6 +7,7 @@ import logging
 import struct
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import numpy as np
 from fastapi import WebSocket
@@ -14,7 +15,7 @@ from fastapi import WebSocket
 from ..config import get_settings
 from ..cv.analyzer import Analyzer, Schedule
 from ..db import SessionLocal
-from ..models import Attempt, Event, EventStatus
+from ..models import Attempt, AttemptStatus, Event, EventStatus
 from ..risk.engine import Alert, RiskEngine
 from .processor import AttemptProcessor
 from .sync import CAMERAS
@@ -78,6 +79,9 @@ class ProctorService:
             p = self.processors.get(attempt.id)
             if p is None:
                 ref = np.frombuffer(attempt.user.face_embedding, dtype=np.float32) if attempt.user.face_embedding else None
+                pa = attempt.paused_at
+                if pa is not None and pa.tzinfo is None:
+                    pa = pa.replace(tzinfo=timezone.utc)
                 p = AttemptProcessor(
                     attempt.id,
                     self.s,
@@ -88,6 +92,10 @@ class ProctorService:
                     emit=lambda msg, aid=attempt.id, eid=attempt.exam_id: self.emit(aid, eid, msg),
                     persist_alert=lambda a, snap, aid=attempt.id: self._persist_alert(aid, a, snap),
                     persist_update=self._persist_update,
+                    audio_profile=attempt.audio_profile,
+                    pause_state=(pa.timestamp() if pa else None, attempt.paused_total_s or 0.0, attempt.pause_count or 0),
+                    persist_pause=lambda st, aid=attempt.id: self._persist_pause(aid, st),
+                    notify_candidate=lambda msg, aid=attempt.id: self.notify_candidate(aid, msg),
                 )
                 p.start()
                 self.processors[attempt.id] = p
@@ -139,6 +147,21 @@ class ProctorService:
             ev.cameras = a.cameras
             if a.details.get("clip"):
                 ev.evidence_clip = a.details["clip"]
+            if a.details.get("audio"):
+                ev.evidence_audio = a.details["audio"]
+            db.commit()
+
+    @staticmethod
+    def _persist_pause(attempt_id: int, st: dict) -> None:
+        """Lưu trạng thái tạm dừng (gọi từ luồng xử lý — Session riêng)."""
+        with SessionLocal() as db:
+            att = db.get(Attempt, attempt_id)
+            if not att or att.status != AttemptStatus.in_progress:
+                return
+            pa = st.get("paused_at")
+            att.paused_at = datetime.fromtimestamp(pa, timezone.utc) if pa else None
+            att.paused_total_s = float(st.get("paused_total_s") or 0.0)
+            att.pause_count = int(st.get("pause_count") or 0)
             db.commit()
 
     @staticmethod
@@ -164,6 +187,20 @@ class ProctorService:
         msg.setdefault("exam_id", exam_id)
         self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._broadcast(attempt_id, msg)))
 
+    def notify_candidate(self, attempt_id: int, msg: dict) -> None:
+        """Gửi thông điệp cho WS camera chính của thí sinh (gọi được từ luồng bất kỳ)."""
+        if self.loop is None:
+            return
+        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._send_candidate(attempt_id, msg)))
+
+    async def _send_candidate(self, attempt_id: int, msg: dict) -> None:
+        text = json.dumps(msg, default=str)
+        for ws in list(self.candidates.get(attempt_id, ())):
+            try:
+                await ws.send_text(text)
+            except Exception:
+                self.candidates.get(attempt_id, set()).discard(ws)
+
     async def _broadcast(self, attempt_id: int, msg: dict) -> None:
         text = json.dumps(msg, default=str)
         dead = []
@@ -176,7 +213,8 @@ class ProctorService:
             self.proctors.discard(c)
         # Thí sinh chỉ nhận nhắc nhở ở mức chung, không lộ chi tiết luật
         if msg["type"] == "alert":
-            note = {"type": "warning", "message": f"Hệ thống ghi nhận: {msg['label']}"}
+            note = {"type": "warning",
+                    "message": "Hệ thống ghi nhận một hành vi bất thường. Hãy giữ tư thế làm bài và tuân thủ quy chế."}
             for ws in list(self.candidates.get(attempt_id, ())):
                 try:
                     await ws.send_text(json.dumps(note))

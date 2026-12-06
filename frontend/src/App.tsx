@@ -1,5 +1,8 @@
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { getSession, setSession } from './lib/api'
+import { useEffect, useState } from 'react'
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { getSession, onSebRequired, setSession } from './lib/api'
+import { candidateSession } from './lib/candidateSession'
+import SebRequired from './pages/candidate/SebRequired'
 import Login from './pages/Login'
 import CandidateHome from './pages/candidate/Home'
 import PreCheck from './pages/candidate/PreCheck'
@@ -31,6 +34,12 @@ function TopBar() {
 }
 
 export default function App() {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const [sebNeeded, setSebNeeded] = useState(false)
+  useEffect(() => onSebRequired(() => { candidateSession.stop(); setSebNeeded(true) }), [])
+  // Rời trang lượt thi (vd đăng xuất, về danh sách) thì ẩn trang hướng dẫn SEB
+  useEffect(() => { if (!loc.pathname.startsWith('/candidate')) setSebNeeded(false) }, [loc.pathname])
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
@@ -39,6 +48,7 @@ export default function App() {
         <>
           <TopBar />
           <main className="container">
+            {sebNeeded ? <SebRequired onBack={() => { setSebNeeded(false); nav('/candidate') }} /> : (
             <Routes>
               <Route path="/candidate" element={<Guard role="candidate"><CandidateHome /></Guard>} />
               <Route path="/candidate/attempt/:id/check" element={<Guard role="candidate"><PreCheck /></Guard>} />
@@ -49,6 +59,7 @@ export default function App() {
               <Route path="/proctor/attempt/:id" element={<Guard role="proctor"><AttemptView /></Guard>} />
               <Route path="*" element={<Navigate to={getSession()?.user.role === 'proctor' ? '/proctor' : getSession() ? '/candidate' : '/login'} replace />} />
             </Routes>
+            )}
           </main>
         </>
       } />

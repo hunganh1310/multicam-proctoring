@@ -94,3 +94,26 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .phone-page { min-height: 100vh; background: #000; color: #fff; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .phone-page video { width: 100%; border-radius: 8px; }
 @media (max-width: 640px) { .container { padding: 12px; } th, td { padding: 6px 4px; } }
+.phone-warn { background: #7a1f12; border: 1px solid #ff8a65; color: #fff; padding: 10px; border-radius: 8px; font-size: 13px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: #888; vertical-align: middle; }
+.dot.on { background: #2ecc71; } .dot.wait { background: #f1c40f; }
+.guide { padding-left: 20px; line-height: 1.6; }
+.guide li { margin-bottom: 6px; }
+.consent-check { align-items: flex-start; border: 1px solid var(--border); margin-top: 8px; }
+.consent-check input { margin-top: 3px; }
+.sync-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin-top: 4px; }
+.badge.warn { background: #fff1d6; color: #9a5d00; }
+code.key { word-break: break-all; font-size: 12px; }
+
+/* Mức âm thanh micro */
+.level-bar { position: relative; height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.level-fill { height: 100%; transition: width 0.1s linear; }
+.level-mark { position: absolute; top: 0; width: 2px; height: 100%; }
+.info-box { background: #e5ecff; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.sample-sentence { font-size: 18px; font-weight: 600; line-height: 1.5; margin: 6px 0 0; }
+
+/* Lớp phủ tạm dừng bài thi (che đề) */
+.pause-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; background: rgba(15, 20, 35, 0.92); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.pause-box { background: var(--panel, #fff); color: var(--text); border-radius: 12px; padding: 24px 28px; max-width: 560px; }
+.pause-box h1 { color: var(--danger); margin-top: 0; }
+.badge.paused { background: #fde3e5; color: var(--danger); }

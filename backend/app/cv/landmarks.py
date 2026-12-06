@@ -11,6 +11,7 @@ import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
+from .gaze import compute_gaze
 from .types import Hand, HeadPose
 
 FACE_TASK = "face_landmarker.task"
@@ -24,7 +25,13 @@ EAR_L, EAR_R = 234, 454  # vùng gò má sát tai trái / phải (theo ảnh)
 def rotation_to_euler(R: np.ndarray) -> tuple[float, float, float]:
     """Ma trận quay 3x3 -> (yaw, pitch, roll) theo độ.
 
-    Hệ tọa độ mô hình mặt chuẩn của MediaPipe: x sang phải, y lên trên, z hướng về camera.
+    Hệ tọa độ mô hình mặt chuẩn của MediaPipe: x sang phải, y lên trên, z hướng về camera
+    (không gian metric kiểu OpenGL, camera nhìn theo -z; cột tịnh tiến có z < 0).
+    Quy ước trả về: yaw > 0 = mặt quay sang phải ảnh, pitch > 0 = NGẨNG LÊN.
+
+    Lưu ý: góc Euler atan2(R21, R22) dương khi trục nhìn của mặt (cột 3 của R) chúc
+    xuống (thành phần y âm) – đã kiểm chứng trên ảnh: đầu cúi thì trán gần camera hơn cằm
+    và mắt phải liếc lên để nhìn camera. Vì vậy đổi dấu để khớp quy ước "dương = ngẩng lên".
     """
     sy = math.hypot(R[0, 0], R[1, 0])
     if sy > 1e-6:
@@ -35,7 +42,7 @@ def rotation_to_euler(R: np.ndarray) -> tuple[float, float, float]:
         pitch = math.atan2(-R[1, 2], R[1, 1])
         yaw = math.atan2(-R[2, 0], sy)
         roll = 0.0
-    return math.degrees(yaw), math.degrees(pitch), math.degrees(roll)
+    return math.degrees(yaw), -math.degrees(pitch), math.degrees(roll)
 
 
 def _to_mp_image(img_bgr: np.ndarray) -> mp.Image:
@@ -44,12 +51,14 @@ def _to_mp_image(img_bgr: np.ndarray) -> mp.Image:
 
 
 class HeadPoseEstimator:
-    def __init__(self, models_dir: Path, num_faces: int = 2) -> None:
+    def __init__(self, models_dir: Path, num_faces: int = 2, blendshapes: bool = True) -> None:
+        # blendshapes: thêm ~52 hệ số biểu cảm (eyeLook*, eyeBlink*, jawOpen) cho gaze/miệng
         opts = vision.FaceLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=str(models_dir / FACE_TASK)),
             running_mode=vision.RunningMode.IMAGE,
             num_faces=num_faces,
             output_facial_transformation_matrixes=True,
+            output_face_blendshapes=blendshapes,
         )
         self._lm = vision.FaceLandmarker.create_from_options(opts)
         self._lock = threading.Lock()
@@ -68,8 +77,14 @@ class HeadPoseEstimator:
 
             mouth = ((lms[UPPER_LIP].x + lms[LOWER_LIP].x) / 2 * w, (lms[UPPER_LIP].y + lms[LOWER_LIP].y) / 2 * h)
             el, er = px(EAR_L), px(EAR_R)
+            pts = np.array([[p.x * w, p.y * h] for p in lms], dtype=np.float32)
+            bs = None
+            if res.face_blendshapes and i < len(res.face_blendshapes):
+                bs = {c.category_name: float(c.score) for c in res.face_blendshapes[i]}
+            g = compute_gaze(pts, bs)
             poses.append(
-                HeadPose(yaw, pitch, roll, px(NOSE_TIP), mouth, el, er, math.dist(el, er))
+                HeadPose(yaw, pitch, roll, px(NOSE_TIP), mouth, el, er, math.dist(el, er),
+                         g.x, g.y, g.eyes_closed, g.blink, g.jaw_open)
             )
         poses.sort(key=lambda p: p.face_width, reverse=True)
         return poses

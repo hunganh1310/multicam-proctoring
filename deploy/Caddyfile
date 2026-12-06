@@ -1,0 +1,26 @@
+# Caddy: HTTPS tự động (Let's Encrypt) cho tên miền API, proxy HTTP + WebSocket về backend.
+# API_DOMAIN đặt trong .env, vd 13-250-1-2.sslip.io (EIP có gạch nối).
+{$API_DOMAIN} {
+	encode gzip
+
+	# Caddy giữ nguyên Host gốc và tự thêm X-Forwarded-For/-Proto/-Host
+	# (backend dùng để dựng URL công khai khi kiểm tra hash SEB).
+	# Nâng cấp WebSocket (/ws/...) được xử lý tự động.
+	reverse_proxy backend:8000
+
+	# Che token/vé/phone token trong query (?token=, ?ticket=, ?t=) để không lộ vào log
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>uri query {
+					replace token REDACTED
+					replace ticket REDACTED
+					replace t REDACTED
+				}
+				request>headers>Authorization delete
+			}
+		}
+	}
+}

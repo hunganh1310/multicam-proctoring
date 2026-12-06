@@ -4,16 +4,20 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import time
+from datetime import datetime, timezone
 
 import cv2
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
+
+from .. import seb
 
 from ..auth import hash_password, require_proctor
 from ..config import get_settings
 from ..db import get_db
-from ..models import Attempt, Event, EventStatus, Exam, ExamCandidate, Question, Role, User
+from ..models import Attempt, AttemptStatus, Event, EventStatus, Exam, ExamCandidate, Question, Role, User
 from ..schemas import (
     AttemptDetail,
     AttemptOut,
@@ -28,9 +32,11 @@ from ..schemas import (
     UserOut,
 )
 from ..streaming.service import service
+from ..utils import as_utc
 from .auth import user_out
 from .common import attempt_out, event_out, read_image
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["proctor"], dependencies=[Depends(require_proctor)])
 
 
@@ -46,8 +52,27 @@ def _exam_out(e: Exam, cls=ExamOut, **kw):
         id=e.id, title=e.title, description=e.description, duration_min=e.duration_min,
         require_side_camera=e.require_side_camera, record_raw=e.record_raw,
         shuffle_questions=e.shuffle_questions, created_at=e.created_at,
-        n_questions=len(e.questions), n_candidates=len(e.candidates), **kw,
+        n_questions=len(e.questions), n_candidates=len(e.candidates),
+        seb_config_key=e.seb_config_key, seb_quit_password_set=bool(e.seb_quit_password), **kw,
     )
+
+
+_SEB_FIELDS = ("seb_config_key", "seb_quit_password")
+
+
+def _apply_exam(e: Exam, body: ExamIn) -> None:
+    """Gán trường từ body; trường SEB chỉ đổi khi có mặt trong body (không xoá khi frontend cũ không gửi)."""
+    for k, v in body.model_dump(exclude=set(_SEB_FIELDS)).items():
+        setattr(e, k, v)
+    given = body.model_fields_set
+    if "seb_quit_password" in given:
+        new_pw = body.seb_quit_password or None
+        if new_pw != e.seb_quit_password:
+            e.seb_quit_password = new_pw
+            if "seb_config_key" not in given:
+                e.seb_config_key = None  # cấu hình .seb đổi -> Config Key tự tính lại
+    if "seb_config_key" in given:
+        e.seb_config_key = body.seb_config_key
 
 
 # ---------------------------------------------------------------- ca thi
@@ -58,7 +83,8 @@ def list_exams(db: Session = Depends(get_db)):
 
 @router.post("/exams", response_model=ExamOut)
 def create_exam(body: ExamIn, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
-    e = Exam(**body.model_dump(), created_by=user.id)
+    e = Exam(created_by=user.id)
+    _apply_exam(e, body)
     db.add(e)
     db.commit()
     db.refresh(e)
@@ -78,10 +104,28 @@ def get_exam(exam_id: int, db: Session = Depends(get_db)):
 @router.put("/exams/{exam_id}", response_model=ExamOut)
 def update_exam(exam_id: int, body: ExamIn, db: Session = Depends(get_db)):
     e = _exam_or_404(db, exam_id)
-    for k, v in body.model_dump().items():
-        setattr(e, k, v)
+    _apply_exam(e, body)
     db.commit()
     return _exam_out(e)
+
+
+@router.get("/exams/{exam_id}/seb")
+def exam_seb_file(exam_id: int, db: Session = Depends(get_db)):
+    """File cấu hình Safe Exam Browser (.seb, XML plist không mã hoá) cho ca thi.
+
+    Config Key tính từ đúng nội dung file này được lưu vào ca thi (ghi đè giá trị cũ) và trả
+    trong header `X-SEB-Config-Key`.
+    """
+    e = _exam_or_404(db, exam_id)
+    cfg = seb.exam_seb_config(e)
+    e.seb_config_key = seb.config_key(cfg)
+    db.commit()
+    return Response(
+        seb.seb_file_bytes(cfg),
+        media_type="application/seb",
+        headers={"Content-Disposition": f'attachment; filename="exam_{e.id}.seb"',
+                 "X-SEB-Config-Key": e.seb_config_key},
+    )
 
 
 @router.delete("/exams/{exam_id}")
@@ -211,6 +255,32 @@ def attempt_live(attempt_id: int):
     if not p:
         return {"attempt_id": attempt_id, "online": False}
     return {"online": True, **p.status(), "timings": p.analyzer.timings.summary() if p.analyzer else {}}
+
+
+@router.post("/attempts/{attempt_id}/resume")
+def resume_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
+    """Giám thị cho bài thi đang tạm dừng (do ồn) tiếp tục — bắt buộc từ lần dừng thứ 4."""
+    a = db.get(Attempt, attempt_id)
+    if not a:
+        raise HTTPException(404, "Không tìm thấy lượt thi")
+    if a.status != AttemptStatus.in_progress:
+        raise HTTPException(409, "NOT_IN_PROGRESS")
+    p = service.find_processor(attempt_id)
+    if p is not None and p.monitor.paused:
+        p.manual_resume()  # lưu DB + báo thí sinh/giám thị qua WS
+    elif a.paused_at is not None:
+        # không có luồng xử lý (vd server vừa khởi động lại) -> cập nhật trực tiếp
+        now = datetime.now(timezone.utc)
+        a.paused_total_s = (a.paused_total_s or 0.0) + max(0.0, (now - as_utc(a.paused_at)).total_seconds())
+        a.paused_at = None
+        db.commit()
+        service.notify_candidate(a.id, {"type": "resume", "pause_count": a.pause_count or 0, "by": "proctor"})
+    else:
+        raise HTTPException(409, "NOT_PAUSED")
+    db.refresh(a)
+    log.info("Giám thị %s cho lượt thi %s tiếp tục", user.username, attempt_id)
+    return {"ok": True, "paused": a.paused_at is not None, "pause_count": a.pause_count or 0,
+            "paused_total_s": round(a.paused_total_s or 0.0, 1)}
 
 
 @router.patch("/events/{event_id}", response_model=EventOut)

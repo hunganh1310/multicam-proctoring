@@ -1,14 +1,18 @@
 import QRCode from 'qrcode'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, uploadBlob } from '../../lib/api'
+import { api, ApiError, uploadBlob } from '../../lib/api'
 import { candidateSession } from '../../lib/candidateSession'
 import { snapshot, StreamerStats } from '../../lib/streamer'
 import { VideoView } from '../../components/VideoView'
+import Consent from './Consent'
+import AudioCheck, { AudioProfileInfo, useMic } from './AudioCheck'
 
 interface Info {
   attempt_id: number; exam_title: string; duration_min: number; require_side_camera: boolean; status: string
   verified: boolean; verify_score: number | null; desk_line: number; phone_url: string; cameras: { main: boolean; side: boolean }
+  consent_at: string | null; capture_hz?: number; seb_enforce?: boolean
+  audio_profile?: AudioProfileInfo
 }
 
 export default function PreCheck() {
@@ -25,8 +29,15 @@ export default function PreCheck() {
   const [err, setErr] = useState('')
   const [stats, setStats] = useState<StreamerStats>()
   const [busy, setBusy] = useState(false)
+  // Đồng ý vừa gửi xong: giữ lại để phản hồi /info cũ (gửi trước lúc đồng ý) không kéo về màn hình đồng ý
+  const localConsent = useRef<string | null>(null)
 
-  const refresh = () => api<Info>(`/api/attempts/${attemptId}/info`).then(setInfo).catch((e) => setErr(e.message))
+  const refresh = () => api<Info>(`/api/attempts/${attemptId}/info`).then((x) => { setInfo({ ...x, consent_at: x.consent_at ?? localConsent.current }); setErr((m) => (m.startsWith('Mất kết nối') ? '' : m)) })
+    .catch((e: ApiError) => { if (e.code !== 'SEB_REQUIRED') setErr(e.status === 0 ? 'Mất kết nối máy chủ, đang thử lại…' : e.message) })
+  const consented = !!info?.consent_at
+  const { state: mic } = useMic()
+  // Hồ sơ âm thanh vừa lưu (giữ lại cho tới khi /info phản ánh)
+  const [profile, setProfile] = useState<AudioProfileInfo>()
 
   useEffect(() => {
     refresh()
@@ -35,14 +46,19 @@ export default function PreCheck() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attemptId])
 
+  // Chỉ bật webcam sau khi thí sinh đã đồng ý ghi hình
   useEffect(() => {
+    if (!consented) return
+    let cancelled = false
     candidateSession.ensure(attemptId, deviceId).then(async (s) => {
+      if (cancelled) return
       setStream(s)
       const all = await navigator.mediaDevices.enumerateDevices()
-      setDevices(all.filter((d) => d.kind === 'videoinput'))
-    }).catch((e) => setErr('Không mở được webcam: ' + e.message))
-    return candidateSession.onStats(setStats)
-  }, [attemptId, deviceId])
+      if (!cancelled) setDevices(all.filter((d) => d.kind === 'videoinput'))
+    }).catch((e) => { if (!cancelled) setErr('Không mở được webcam: ' + e.message) })
+    const off = candidateSession.onStats(setStats)
+    return () => { cancelled = true; off() }
+  }, [attemptId, deviceId, consented])
 
   useEffect(() => {
     if (info?.phone_url) QRCode.toDataURL(info.phone_url, { width: 220, margin: 1 }).then(setQr)
@@ -71,19 +87,41 @@ export default function PreCheck() {
       await document.documentElement.requestFullscreen?.().catch(() => undefined)
       await api(`/api/attempts/${attemptId}/start`, { method: 'POST' })
       nav(`/candidate/attempt/${attemptId}/exam`)
-    } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+    } catch (e: any) {
+      if (e.code === 'CONSENT_REQUIRED') {
+        // Server chưa ghi nhận đồng ý: quay lại màn hình đồng ý (tắt camera cho tới khi đồng ý lại)
+        localConsent.current = null
+        candidateSession.stop()
+        setStream(undefined)
+        setInfo((i) => (i ? { ...i, consent_at: null } : i))
+      } else if (e.code !== 'SEB_REQUIRED') setErr(e.message)
+    } finally { setBusy(false) }
+  }
+
+  if (!info) return <p className="muted">{err || 'Đang tải…'}</p>
+  if (!consented) {
+    return (
+      <Consent attemptId={attemptId} examTitle={info.exam_title} requireSide={info.require_side_camera}
+        onDone={(at) => { localConsent.current = at; setErr(''); setInfo((i) => (i ? { ...i, consent_at: at } : i)) }}
+        onCancel={() => nav('/candidate')} />
+    )
   }
 
   const sideOk = info?.cameras.side || info?.require_side_camera === false
-  const ready = info?.verified && info?.cameras.main && sideOk
+  const micOk = !!mic?.active && !mic.muted && !mic.error
+  const audioProfile = profile ?? info?.audio_profile
+  const calibrated = !!audioProfile?.calibrated
+  const ready = info?.verified && info?.cameras.main && sideOk && micOk && calibrated
 
   return (
     <div>
       <h1>{info?.exam_title} – Kiểm tra trước giờ thi</h1>
       <div className="steps">
+        <span className="step done">Đồng ý ghi hình, thu âm</span>
         <span className={'step ' + (info?.cameras.main ? 'done' : '')}>1. Webcam</span>
         <span className={'step ' + (info?.verified ? 'done' : '')}>2. Xác thực khuôn mặt</span>
         <span className={'step ' + (info?.cameras.side ? 'done' : '')}>3. Camera điện thoại{info?.require_side_camera === false ? ' (tùy chọn)' : ''}</span>
+        <span className={'step ' + (micOk && calibrated ? 'done' : '')}>4. Micro</span>
       </div>
       <div className="grid grid-2">
         <div className="panel">
@@ -95,7 +133,7 @@ export default function PreCheck() {
                 {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || d.deviceId.slice(0, 8)}</option>)}
               </select>
             )}
-            <span className="muted">{stats ? `${stats.connected ? 'Đã kết nối' : 'Đang kết nối…'} · ${stats.fps} fps · lệch đồng hồ ${stats.offsetMs} ms · RTT ${stats.rttMs} ms` : ''}</span>
+            <span className="muted">{stats ? `${stats.connected ? 'Đã kết nối' : 'Đang kết nối…'} · ${stats.fps} fps · chất lượng ${stats.tier} · ${stats.kbps} kbps · lệch đồng hồ ${stats.offsetMs} ms · RTT ${stats.rttMs} ms` : ''}</span>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
             <button onClick={verify} disabled={busy || !stream}>Chụp & xác thực khuôn mặt</button>
@@ -106,23 +144,31 @@ export default function PreCheck() {
         </div>
         <div className="panel">
           <h2>Camera phụ (điện thoại)</h2>
-          <p className="muted">Mở camera điện thoại, quét mã QR (điện thoại cùng mạng Wi-Fi với máy tính). Đặt điện thoại ở bên hông/phía sau, thấy được mặt bàn, hai tay và màn hình.</p>
+          <p className="muted">Mở camera điện thoại, quét mã QR (điện thoại cần kết nối Internet: Wi-Fi hoặc 4G). Đặt điện thoại ở bên hông/phía sau, thấy được mặt bàn, hai tay và màn hình; cắm sạc và giữ trang camera luôn mở trên màn hình.</p>
           <div className="row">
             {qr && <img src={qr} alt="QR" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} />}
             <div>
               <p>Trạng thái: {info?.cameras.side ? <span className="badge ok">Đã kết nối</span> : <span className="badge">Chưa kết nối</span>}</p>
               <p className="muted" style={{ wordBreak: 'break-all' }}>{info?.phone_url}</p>
-              <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn "Nâng cao → Tiếp tục".</p>
+              {isIpHost(info?.phone_url) && <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn "Nâng cao → Tiếp tục".</p>}
             </div>
           </div>
         </div>
       </div>
+      <AudioCheck attemptId={attemptId} profile={audioProfile} onSaved={setProfile} />
       {err && <p className="error">{err}</p>}
       <div className="panel row">
-        <span>Thời gian làm bài: <b>{info?.duration_min} phút</b>. Khi bắt đầu, bài thi chuyển sang chế độ toàn màn hình; rời tab sẽ bị ghi nhận.</span>
+        <span>Thời gian làm bài: <b>{info?.duration_min} phút</b>. Khi bắt đầu, bài thi chuyển sang chế độ toàn màn hình; rời tab sẽ bị ghi nhận.
+          {!micOk && <> <b>Cần micro hoạt động để bắt đầu.</b></>}{micOk && !calibrated && <> <b>Hãy hiệu chỉnh âm thanh trước.</b></>}</span>
         <span className="spacer" />
         <button onClick={start} disabled={!ready || busy}>{info?.status === 'in_progress' ? 'Quay lại bài thi' : 'Bắt đầu làm bài'}</button>
       </div>
     </div>
   )
+}
+
+/** Link điện thoại trỏ thẳng tới IP (demo LAN, chứng chỉ tự ký) */
+function isIpHost(url?: string) {
+  if (!url) return false
+  try { return /^\d{1,3}(\.\d{1,3}){3}$/.test(new URL(url).hostname) } catch { return false }
 }

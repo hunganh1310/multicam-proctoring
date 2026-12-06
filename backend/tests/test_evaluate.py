@@ -31,3 +31,11 @@ def test_aggregate_two_modes():
     agg = aggregate(res)
     assert agg["main"]["total"]["fp"] == 1 and agg["main+side"]["total"]["fp"] == 0
     assert abs(agg["main"]["total"]["fa_per_min"] - 0.5) < 1e-9
+
+
+def test_new_behaviors_are_scored():
+    labels = [{"type": "LOOK_DOWN", "start": 10, "end": 20}, {"type": "GAZE_REPEATED", "start": 30, "end": 60}]
+    events = [{"type": "LOOK_DOWN", "alert_ts": 15}, {"type": "GAZE_REPEATED", "alert_ts": 50},
+              {"type": "GAZE_REPEATED", "alert_ts": 58}]
+    st = match(events, labels)
+    assert st["LOOK_DOWN"]["tp"] == 1 and st["GAZE_REPEATED"]["tp"] == 1 and st["GAZE_REPEATED"]["fp"] == 0

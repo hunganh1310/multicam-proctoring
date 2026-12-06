@@ -1,10 +1,25 @@
+# Môi trường & phụ thuộc cục bộ (cài lại trong image)
 **/node_modules
 **/.venv
+**/__pycache__
+**/.pytest_cache
 frontend/dist
+
+# Dữ liệu chạy, model (tải lúc build), chứng chỉ
 backend/data
 backend/models
 backend/certs
 backend/eval/results
-**/__pycache__
+
+# Bí mật: không bao giờ đưa vào image (truyền lúc chạy bằng env_file)
+.env
+**/.env
+*.pem
+
+# Không cần cho image
 report
+report_overleaf.zip
+.claude
 .git
+deploy
+docker-compose*.yml

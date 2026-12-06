@@ -16,8 +16,14 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 @router.get("/system/info")
 def info():
+    s = get_settings()
     return {
         "public_base_url": public_base_url(),
+        "api_public_url": s.api_public_url or "",
+        "app_env": s.app_env,
+        "seb_enforce": s.seb_enforce,
+        "capture_hz": s.effective_capture_hz,
+        "evidence_retention_days": s.evidence_retention_days,
         "models_ready": service.analyzer is not None,
         "models_error": service.analyzer_error,
         "server_ts": time.time() * 1000.0,

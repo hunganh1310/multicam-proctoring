@@ -1,10 +1,15 @@
+# Chế độ Demo LAN: HTTPS tự ký trên cổng 8443, seed giám thị + thí sinh + ca thi mẫu.
+# Production (EC2 + Caddy) dùng docker-compose.prod.yml.
 services:
   proctor:
     build: .
     image: multicam-proctoring:latest
+    # Dockerfile mặc định không seed; chế độ LAN cần tài khoản demo nên seed trước khi chạy
+    command: ["sh", "-c", "python -m app.seed && python run.py"]
     ports:
       - "8443:8443"
     environment:
+      APP_ENV: dev
       # Container không tự biết IP LAN của máy host -> cần cho mã QR và chứng chỉ HTTPS
       PROCTOR_HOST_LAN_IP: ${HOST_LAN_IP:?Hay dat HOST_LAN_IP trong file .env (IP LAN cua may, vd 192.168.1.10)}
       PROCTOR_SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
