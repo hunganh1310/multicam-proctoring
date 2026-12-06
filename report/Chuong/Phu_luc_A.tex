@@ -1,6 +1,8 @@
 \documentclass[../DoAn.tex]{subfiles}
 \begin{document}
 
+Phụ lục này đặc tả các use case còn lại: Làm bài thi (Bảng~\ref{tab:uc_lam_bai}), Quản lý ca thi (Bảng~\ref{tab:uc_quan_ly}), Giám sát trực tiếp (Bảng~\ref{tab:uc_giam_sat_truc_tiep}), Hiệu chỉnh micro (Bảng~\ref{tab:uc_hieu_chinh_micro}) và Tải tệp cấu hình SEB (Bảng~\ref{tab:uc_tai_seb}).
+
 \section{Đặc tả use case ``Làm bài thi''}
 \begin{table}[H]
 \centering
@@ -16,13 +18,15 @@
 3. Thí sinh nhấn ``Nộp bài'' và xác nhận.\newline
 4. Hệ thống chấm điểm, dừng giám sát và hiển thị số câu đúng và điểm. \\ \hline
 \textbf{Luồng thay thế} &
+1a. Thí sinh tải lại trang: hệ thống khôi phục câu hỏi, đáp án đã chọn và thời gian còn lại.\newline
 2a. Thí sinh rời tab hoặc thoát toàn màn hình: hệ thống ghi sự kiện tương ứng.\newline
 2b. Hệ thống phát cảnh báo: thí sinh nhận nhắc nhở chung trên màn hình.\newline
-3a. Hết giờ: hệ thống tự động nộp bài.\newline
-1a. Thí sinh tải lại trang: hệ thống khôi phục câu hỏi, đáp án đã chọn và thời gian còn lại. \\ \hline
+2c. Bài thi bị tạm dừng do tiếng ồn: lớp phủ che câu hỏi cho tới khi bài thi tiếp tục (use case Tạm dừng / tiếp tục bài thi).\newline
+3a. Hết giờ (đã cộng thời gian tạm dừng): hệ thống tự động nộp bài. \\ \hline
 \textbf{Hậu điều kiện} & Lượt thi ở trạng thái đã nộp, có điểm \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Làm bài thi}
+\label{tab:uc_lam_bai}
 \end{table}
 
 \section{Đặc tả use case ``Quản lý ca thi''}
@@ -47,6 +51,7 @@
 \textbf{Hậu điều kiện} & Ca thi sẵn sàng cho thí sinh vào phòng \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Quản lý ca thi}
+\label{tab:uc_quan_ly}
 \end{table}
 
 \section{Đặc tả use case ``Giám sát trực tiếp''}
@@ -61,12 +66,64 @@
 \textbf{Luồng chính} &
 1. Giám thị mở màn hình giám sát của ca thi.\newline
 2. Hệ thống mở kết nối WebSocket, đăng ký nhận ảnh trực tiếp của mọi lượt thi đang diễn ra ở tần suất 1 ảnh/giây mỗi camera.\newline
-3. Hệ thống hiển thị lưới thí sinh với ảnh hai camera, điểm rủi ro, số cảnh báo chưa duyệt và các luật đang kích hoạt; luồng cảnh báo cập nhật theo thời gian thực.\newline
-4. Giám thị chọn một thí sinh để xem chi tiết; ảnh trực tiếp của thí sinh đó được nâng lên 5 ảnh/giây. \\ \hline
-\textbf{Luồng thay thế} & 2a. Mất kết nối: giao diện hiển thị trạng thái mất kết nối và tự kết nối lại. \\ \hline
+3. Hệ thống hiển thị lưới thí sinh với ảnh hai camera, điểm rủi ro, mức âm thanh, số cảnh báo chưa duyệt và các luật đang kích hoạt; luồng cảnh báo và thông báo tạm dừng cập nhật theo thời gian thực.\newline
+4. Giám thị chọn một thí sinh để xem chi tiết; ảnh trực tiếp của thí sinh đó được nâng lên 5 ảnh/giây, kèm băng thông, bậc chất lượng ảnh, số mốc bị bỏ và độ lệch đồng bộ của từng camera. \\ \hline
+\textbf{Luồng thay thế} &
+2a. Mất kết nối: giao diện hiển thị trạng thái mất kết nối và tự kết nối lại.\newline
+4a. Độ lệch đồng bộ vượt dung sai hoặc camera ở bậc chất lượng thấp nhất: giao diện tô màu cảnh báo để giám thị lưu ý đường truyền của thí sinh. \\ \hline
 \textbf{Hậu điều kiện} & Không thay đổi dữ liệu \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Giám sát trực tiếp}
+\label{tab:uc_giam_sat_truc_tiep}
+\end{table}
+
+\section{Đặc tả use case ``Hiệu chỉnh micro''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Hiệu chỉnh micro \\ \hline
+\textbf{Tác nhân} & Thí sinh \\ \hline
+\textbf{Tiền điều kiện} & Thí sinh đang ở trang kiểm tra trước giờ thi; đã cấp quyền micro; lượt thi chưa nộp \\ \hline
+\textbf{Luồng chính} &
+1. Thí sinh nhấn ``Hiệu chỉnh âm thanh''.\newline
+2. Hệ thống yêu cầu giữ im lặng và đếm ngược 3 giây; đo mức ồn nền là trung vị độ to các đoạn 200~ms.\newline
+3. Hệ thống hiển thị câu cam đoan mẫu, yêu cầu đọc nhỏ như khi tự đọc câu hỏi và đếm ngược 7 giây; đo mức đọc nhỏ là trung vị độ to các đoạn có tiếng đọc.\newline
+4. Hệ thống gửi hai mức đo lên máy chủ; máy chủ kẹp về khoảng hợp lệ, lưu vào lượt thi và trả về ngưỡng nói to, ngưỡng ồn.\newline
+5. Thanh mức âm thanh hiển thị các vạch ngưỡng; trạng thái micro chuyển sang ``Đã hiệu chỉnh''. \\ \hline
+\textbf{Luồng thay thế} &
+2a. Micro bị tắt tiếng hoặc không có tín hiệu: hệ thống báo lỗi, yêu cầu kiểm tra micro.\newline
+2b. Mức ồn nền lớn hơn $-30$~dBFS: hệ thống báo phòng quá ồn, yêu cầu giảm ồn rồi đo lại.\newline
+3a. Có ít hơn 1 giây tiếng đọc rõ: hệ thống yêu cầu ngồi gần micro hơn và đo lại.\newline
+4a. Giá trị bị kẹp: hệ thống vẫn lưu và thông báo đã điều chỉnh. \\ \hline
+\textbf{Hậu điều kiện} & Lượt thi có hồ sơ âm thanh; các luật âm thanh dùng ngưỡng riêng của thí sinh \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Hiệu chỉnh micro}
+\label{tab:uc_hieu_chinh_micro}
+\end{table}
+
+\section{Đặc tả use case ``Tải tệp cấu hình SEB''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Tải tệp cấu hình SEB \\ \hline
+\textbf{Tác nhân} & Giám thị \\ \hline
+\textbf{Tiền điều kiện} & Giám thị đã đăng nhập; ca thi đã được tạo \\ \hline
+\textbf{Luồng chính} &
+1. Giám thị mở trang quản lý ca thi và nhấn ``Tải tệp .seb''.\newline
+2. Máy chủ sinh tệp cấu hình gồm địa chỉ trang thi, bộ lọc URL cho tên miền giao diện và tên miền API, quyền camera và micro, tùy chọn gửi header kiểm tra.\newline
+3. Máy chủ tính Config Key từ nội dung tệp, lưu vào ca thi và trả tệp về trình duyệt.\newline
+4. Giám thị gửi tệp cho thí sinh qua kênh liên lạc của kỳ thi. \\ \hline
+\textbf{Luồng thay thế} &
+1a. Giám thị tự soạn cấu hình bằng công cụ của SEB: nhập Config Key do công cụ hiển thị vào ca thi để ghi đè giá trị máy chủ tính.\newline
+3a. Cấu hình máy chủ thay đổi (tên miền, quyền micro): Config Key thay đổi theo, giám thị phải tải và gửi lại tệp. \\ \hline
+\textbf{Hậu điều kiện} & Ca thi có Config Key; máy chủ chấp nhận yêu cầu của thí sinh từ SEB mở bằng tệp này \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Tải tệp cấu hình SEB}
+\label{tab:uc_tai_seb}
 \end{table}
 
 \end{document}

@@ -2,39 +2,71 @@
 \begin{document}
 
 \section{Cài đặt và chạy hệ thống}
-Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn được tổ chức thành thư mục \texttt{backend} (máy chủ, mô hình, công cụ đánh giá), \texttt{frontend} (giao diện) và \texttt{report} (quyển đồ án).
+Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn được tổ chức thành thư mục \texttt{backend} (máy chủ, mô hình, công cụ đánh giá), \texttt{frontend} (giao diện), \texttt{deploy} (cấu hình Caddy, tập lệnh triển khai) và \texttt{report} (quyển đồ án).
 
-\textbf{Chạy trực tiếp.} Tại thư mục \texttt{backend}: tạo môi trường ảo và cài thư viện theo \texttt{requirements.txt}; chạy \texttt{scripts/download\_models.py} để tải năm tệp mô hình (YuNet, SFace, Face Landmarker, Hand Landmarker, YOLO11n); chạy \texttt{python -m app.seed} để tạo tài khoản giám thị và ca thi mẫu. Tại thư mục \texttt{frontend}: chạy \texttt{npm install} và \texttt{npm run build}. Cuối cùng chạy \texttt{python run.py} tại \texttt{backend}; máy chủ tự sinh chứng chỉ HTTPS cho địa chỉ IP mạng cục bộ và in ra địa chỉ truy cập.
+\textbf{Chạy trực tiếp để phát triển.} Tại thư mục \texttt{backend}: tạo môi trường ảo và cài thư viện theo \texttt{requirements.txt}; chạy \texttt{scripts/download\_models.py} để tải năm tệp mô hình (YuNet, SFace, Face Landmarker, Hand Landmarker, YOLO11n); chạy \texttt{python -m app.seed} để tạo tài khoản giám thị, thí sinh và ca thi mẫu. Tại thư mục \texttt{frontend}: chạy \texttt{npm install} và \texttt{npm run build}. Cuối cùng chạy \texttt{python run.py} tại \texttt{backend}; máy chủ tự sinh chứng chỉ HTTPS cho địa chỉ IP mạng cục bộ và in ra địa chỉ truy cập. Khi phát triển có thể đặt \texttt{PROCTOR\_SEB\_ENFORCE=false} để thử bằng trình duyệt thường.
 
-\textbf{Chạy bằng Docker Compose.} Sao chép \texttt{.env.example} thành \texttt{.env}, điền \texttt{HOST\_LAN\_IP} là địa chỉ IP mạng cục bộ của máy, rồi chạy \texttt{docker compose up --build}.
+\textbf{Chế độ dự phòng trong mạng cục bộ.} Sao chép \texttt{.env.example} thành \texttt{.env}, điền \texttt{HOST\_LAN\_IP} là địa chỉ IP mạng cục bộ của máy, rồi chạy \texttt{docker compose up --build}. Điện thoại phải cùng mạng Wi-Fi với máy chủ; lần đầu mở đường dẫn trong mã QR, trình duyệt cảnh báo chứng chỉ tự ký, chọn tiếp tục truy cập. Nếu tường lửa của hệ điều hành hỏi, cho phép ứng dụng trên mạng riêng.
 
-\textbf{Kết nối điện thoại.} Điện thoại phải cùng mạng Wi-Fi với máy chủ. Lần đầu mở đường dẫn trong mã QR, trình duyệt cảnh báo chứng chỉ tự ký; chọn tiếp tục truy cập. Nếu tường lửa của hệ điều hành hỏi, cho phép ứng dụng Python trên mạng riêng.
-
-\textbf{Các tham số cấu hình} được đặt qua biến môi trường có tiền tố \texttt{PROCTOR\_}, ví dụ \texttt{PROCTOR\_PIPELINE\_HZ} (số vòng xử lý mỗi giây), \texttt{PROCTOR\_YOLO\_EVERY} (chu kỳ chạy YOLO), \texttt{PROCTOR\_VERIFY\_INTERVAL\_S} (chu kỳ xác thực lại), \texttt{PROCTOR\_DEVICE} (\texttt{cpu} hoặc \texttt{cuda:0}). Ngưỡng thời gian của các luật nằm trong tệp \texttt{backend/app/risk/rules.py}.
-
-\section{Thu thập và gán nhãn dữ liệu thử nghiệm}
-Mỗi kịch bản thử nghiệm dài 2--5 phút, được quay đồng thời bằng webcam chính diện và điện thoại đặt bên hông. Cách thu được khuyến nghị là tạo một ca thi có bật ``Ghi toàn bộ khung hình'': máy chủ lưu mọi khung hình của hai camera kèm nhãn thời gian đã đồng bộ vào thư mục \texttt{data/recordings}. Người diễn lần lượt thực hiện các đoạn làm bài bình thường xen kẽ các hành vi trong Bảng~\ref{tab:kich_ban}, mỗi hành vi kéo dài khoảng 5--15 giây.
+\textbf{Triển khai production.} Các bước chính như sau; Bảng~\ref{tab:bien_moi_truong} liệt kê các biến môi trường quan trọng.
+\begin{enumerate}
+    \item \emph{Hạ tầng AWS} (làm một lần): bật Local Zone Hà Nội \texttt{ap-southeast-1-han-1} trong Region Singapore; tạo subnet thuộc vùng \texttt{ap-southeast-1-han-1a} có đường ra Internet Gateway; tạo nhóm bảo mật mở cổng 80, 443 cho mọi địa chỉ và cổng 22 chỉ cho địa chỉ IP của người quản trị; tạo máy ảo Ubuntu 24.04 dòng tối ưu tính toán (dòng C, hoặc dòng M nếu Local Zone không có dòng C; không dùng dòng T), ổ EBS khoảng 50~GB; cấp phát địa chỉ IP tĩnh (EIP) từ nhóm biên mạng của Local Zone và gắn vào máy ảo; đặt lịch snapshot EBS hằng ngày, giữ 7 bản. Tên miền của máy chủ là địa chỉ EIP với dấu chấm thay bằng gạch nối, cộng hậu tố \texttt{.sslip.io}, ví dụ \texttt{13-250-1-2.sslip.io}.
+    \item \emph{Cài đặt máy chủ}: cập nhật hệ điều hành, bật cập nhật bảo mật tự động; cài Docker Engine và Compose plugin; tạo thư mục dữ liệu \texttt{/srv/thi/data}; tải mã nguồn về \texttt{/srv/thi/app}; tạo tệp \texttt{.env} từ \texttt{.env.example} với khóa bí mật, mật khẩu giám thị, tên miền API và tên miền giao diện (tệp này không được đưa vào kho mã nguồn); chạy \texttt{deploy/deploy.sh}. Tập lệnh này chạy \texttt{docker compose -f docker-compose.prod.yml up -d --build}, chờ \texttt{https://<tên miền API>/api/health} trả về trạng thái tốt và in nhật ký nếu lỗi. Caddy tự xin chứng chỉ Let's Encrypt ở lần chạy đầu; không xóa volume lưu chứng chỉ của Caddy để tránh chạm giới hạn cấp chứng chỉ.
+    \item \emph{Giao diện trên Vercel}: tạo project từ kho mã nguồn với thư mục gốc \texttt{frontend}, khung Vite; đặt biến \texttt{VITE\_API\_BASE=https://<tên miền API>} rồi triển khai (đổi biến thì phải triển khai lại); tệp \texttt{vercel.json} chuyển mọi đường dẫn về \texttt{index.html} cho ứng dụng một trang. Điền địa chỉ \texttt{https://<tên>.vercel.app} vào \texttt{.env} của máy chủ và chạy lại tập lệnh triển khai.
+    \item \emph{Kiểm tra trước ca thi}: máy ảo đang chạy, kiểm tra sức khỏe đạt; mở trang trên điện thoại không có cảnh báo chứng chỉ; đăng nhập giám thị, tạo ca thi, thêm thí sinh, tải tệp \texttt{.seb}; thử một thí sinh với SEB, webcam, micro và điện thoại; có snapshot mới nhất. Khi không có ca thi, dừng (stop) máy ảo để tiết kiệm chi phí; địa chỉ EIP giữ nguyên nên tên miền không đổi.
+\end{enumerate}
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{|p{3.2cm}|p{10.6cm}|}
+\begin{tabular}{|p{5.4cm}|p{3.0cm}|p{5.4cm}|}
+\hline
+\textbf{Biến} & \textbf{Phát triển} & \textbf{Production} \\ \hline
+\texttt{APP\_ENV} & \texttt{dev} & \texttt{production} \\ \hline
+\texttt{PROCTOR\_SECRET\_KEY}, \texttt{PROCTOR\_ADMIN\_PASSWORD} & giá trị mẫu & bắt buộc, thiếu thì không khởi động \\ \hline
+\texttt{PROCTOR\_CORS\_ORIGINS} & \texttt{*} & \texttt{https://<tên>.vercel.app} \\ \hline
+\texttt{PROCTOR\_PUBLIC\_BASE\_URL} & IP mạng cục bộ & \texttt{https://<tên>.vercel.app} (liên kết QR, địa chỉ bắt đầu của \texttt{.seb}) \\ \hline
+\texttt{PROCTOR\_API\_PUBLIC\_URL} & rỗng & \texttt{https://<tên miền API>} \\ \hline
+\texttt{PROCTOR\_SEB\_ENFORCE} & \texttt{false} & \texttt{true} \\ \hline
+\texttt{PROCTOR\_EVIDENCE\_RETENTION\_DAYS} & 30 & 30 \\ \hline
+\texttt{PROCTOR\_CAPTURE\_HZ} & 5 & 5 \\ \hline
+\texttt{API\_DOMAIN} (Caddy) & -- & \texttt{<EIP>.sslip.io} \\ \hline
+\texttt{VITE\_API\_BASE} (build giao diện) & rỗng (cùng nguồn) & \texttt{https://<tên miền API>} \\ \hline
+\end{tabular}
+\caption{Các biến môi trường chính}
+\label{tab:bien_moi_truong}
+\end{table}
+
+\textbf{Các tham số cấu hình khác} được đặt qua biến môi trường có tiền tố \texttt{PROCTOR\_}, ví dụ \texttt{PROCTOR\_PIPELINE\_HZ} (số vòng xử lý mỗi giây), \texttt{PROCTOR\_YOLO\_EVERY} (chu kỳ chạy YOLO), \texttt{PROCTOR\_VERIFY\_INTERVAL\_S} (chu kỳ xác thực lại), \texttt{PROCTOR\_SYNC\_TOLERANCE\_MS} (dung sai ghép khung, mặc định $P/2$), \texttt{PROCTOR\_DEVICE} (\texttt{cpu} hoặc \texttt{cuda:0}). Ngưỡng thời gian của các luật hình ảnh nằm trong tệp \texttt{backend/app/risk/rules.py}, ngưỡng của các luật âm thanh nằm trong \texttt{backend/app/audio/monitor.py}.
+
+\section{Thu thập và gán nhãn dữ liệu thử nghiệm}
+Mỗi kịch bản thử nghiệm dài 2--5 phút, được quay đồng thời bằng webcam chính diện và điện thoại. Điện thoại được đặt ở \emph{cạnh ngắn của bàn}, cao hơn mặt bàn khoảng 30--50~cm (dùng giá đỡ hoặc chồng sách), hướng chéo xuống sao cho thấy được hai tay, mặt bàn và khoảng không gian giữa mép bàn và đùi; giữa các buổi quay, đổi điện thoại sang bên trái hoặc bên phải để dữ liệu không thiên về một phía. Cách thu được khuyến nghị là tạo một ca thi có bật ``Ghi toàn bộ khung hình'': máy chủ lưu mọi khung hình của hai camera kèm nhãn thời gian đã đồng bộ vào thư mục \texttt{data/recordings}. Người diễn lần lượt thực hiện các đoạn làm bài bình thường xen kẽ các hành vi trong Bảng~\ref{tab:kich_ban}, mỗi hành vi kéo dài khoảng 5--15 giây; các đoạn bình thường dễ gây nhầm cần được diễn với thời lượng tương đương hành vi gian lận để đo được báo động nhầm.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3.4cm}|p{10.4cm}|}
 \hline
 \textbf{Mã nhãn} & \textbf{Cách diễn} \\ \hline
 ABSENT & Đứng dậy rời khỏi khung hình 8 giây trở lên \\ \hline
 MULTI\_PERSON & Một người khác bước vào phía sau hoặc bên cạnh \\ \hline
 PHONE & Xem điện thoại trên bàn, trên đùi hoặc dưới bàn \\ \hline
 BOOK & Mở sách hoặc tờ giấy ghi chú trên bàn \\ \hline
-LOOK\_AWAY & Quay đầu sang trái, phải hoặc nhìn xuống 5 giây trở lên \\ \hline
+LOOK\_DOWN & Nhìn xuống đùi (đầu và mắt cùng chúc xuống), có hoặc không cầm điện thoại dưới mép bàn, 6 giây trở lên \\ \hline
+LOOK\_AWAY & Quay đầu hoặc liếc mắt sang trái, phải hoặc nhìn lên 5 giây trở lên \\ \hline
+GAZE\_REPEATED & Liếc mắt nhanh sang bên hoặc xuống dưới (dưới 2 giây mỗi lần) rồi quay lại màn hình, lặp lại 5--8 lần trong khoảng 30 giây, như đọc tài liệu dán cạnh màn hình \\ \hline
 HAND\_NEAR\_FACE & Đưa tay lên tai như đang nghe, che miệng như đang nói \\ \hline
 HANDS\_OFF\_DESK & Đưa tay xuống dưới mép bàn 6 giây trở lên \\ \hline
 HOLDING\_OBJECT & Cầm điện thoại hoặc giấy trong tay \\ \hline
-(bình thường) & Cúi xuống viết nháp, chống cằm, uống nước, gãi đầu, nhìn lên suy nghĩ, ánh sáng thay đổi \\ \hline
+OTHER\_VOICE & Người khác đứng ngoài khung hình đọc nhỏ đáp án hoặc nhắc bài trong khi thí sinh ngồi im, không mấp máy miệng \\ \hline
+LOUD\_SPEECH & Thí sinh đọc câu hỏi to rõ như nói chuyện, 3 giây trở lên \\ \hline
+LOUD\_NOISE & Tạo tiếng ồn lớn: bật nhạc to, gõ mạnh, tiếng máy khoan phát từ loa, 2 giây trở lên \\ \hline
+(bình thường) & Nhìn bàn phím lâu khi gõ, cúi viết nháp, đọc nhỏ câu hỏi ở mức đã hiệu chỉnh, chống cằm, uống nước, gãi đầu, nhìn lên suy nghĩ, tiếng ồn sinh hoạt nhỏ (quạt, xe ngoài đường), ánh sáng thay đổi \\ \hline
 \end{tabular}
 \caption{Kịch bản hành vi khi quay dữ liệu thử nghiệm}
 \label{tab:kich_ban}
 \end{table}
 
-Nhãn được ghi vào tệp \texttt{labels.csv} gồm ba cột \texttt{type, start, end} (giây, tính từ khung hình đầu tiên của camera chính). Sau đó chạy \texttt{python -m eval.run\_offline <các thư mục kịch bản>} để phát lại và \texttt{python -m eval.evaluate eval/results --latex ../report/Bang} để sinh số liệu và các bảng trong Chương~4.
+Nhãn được ghi vào tệp \texttt{labels.csv} gồm ba cột \texttt{type, start, end} (giây, tính từ khung hình đầu tiên của camera chính). Sau đó chạy \texttt{python -m eval.run\_offline <các thư mục kịch bản>} để phát lại và \texttt{python -m eval.evaluate eval/results --latex ../report/Bang} để sinh số liệu và các bảng trong Chương~4. Các nhãn âm thanh (OTHER\_VOICE, LOUD\_SPEECH, LOUD\_NOISE) hiện chưa được công cụ phát lại offline chấm vì dữ liệu thô chỉ gồm khung hình; các kịch bản này được đánh giá trực tuyến bằng cách đối chiếu sự kiện hệ thống ghi nhận với nhãn.
 
 \end{document}

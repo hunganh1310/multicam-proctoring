@@ -9,7 +9,7 @@ Chương 1 đã nêu bài toán và định hướng giải pháp ở mức tổ
 \subsection{Các dạng gian lận trong thi trực tuyến}
 Tổng hợp từ các nghiên cứu~\cite{atoum2017automated,nigam2021systematic} và trao đổi với giảng viên, sinh viên có kinh nghiệm thi trực tuyến, các hành vi gian lận phổ biến có thể chia thành bốn nhóm. Nhóm thứ nhất liên quan đến \emph{danh tính}: thi hộ, hoặc thí sinh rời chỗ để người khác vào làm thay. Nhóm thứ hai là \emph{nhận trợ giúp từ người khác}: có người ngồi cạnh, đứng sau màn hình nhắc bài, hoặc trao đổi qua tai nghe và điện thoại. Nhóm thứ ba là \emph{sử dụng tài liệu, thiết bị}: xem điện thoại, sách, giấy ghi chú đặt trên bàn, dưới gầm bàn hoặc dán quanh màn hình. Nhóm thứ tư là \emph{gian lận trên máy tính}: mở tab khác, dùng phần mềm tra cứu hoặc điều khiển từ xa.
 
-Đặc điểm chung của nhóm hai và nhóm ba là hành vi thường diễn ra ở khu vực ngoài tầm nhìn của webcam chính diện: tay đưa xuống dưới bàn, điện thoại đặt trên đùi, người nhắc bài đứng phía sau hoặc bên cạnh. Từ góc chính diện, giám sát viên chỉ thấy được dấu hiệu gián tiếp như thí sinh cúi đầu hoặc liếc mắt sang bên, và những dấu hiệu này cũng xuất hiện khi thí sinh làm bài bình thường. Đây là cơ sở để đề tài bổ sung một camera đặt ở bên hông hoặc phía sau thí sinh.
+Đặc điểm chung của nhóm hai và nhóm ba là hành vi thường diễn ra ở khu vực ngoài tầm nhìn của webcam chính diện: tay đưa xuống dưới bàn, điện thoại đặt trên đùi, người nhắc bài đứng phía sau hoặc bên cạnh. Từ góc chính diện, giám sát viên chỉ thấy được dấu hiệu gián tiếp như thí sinh cúi đầu hoặc liếc mắt sang bên, và những dấu hiệu này cũng xuất hiện khi thí sinh làm bài bình thường. Đây là cơ sở để đề tài bổ sung một camera đặt ở cạnh bàn của thí sinh. Ngoài ra, người nhắc bài có thể đứng ngoài khung hình của cả hai camera và chỉ để lại dấu vết qua \emph{âm thanh}; vì vậy micro là nguồn thông tin bổ sung cần thiết cho nhóm thứ hai. Nhóm thứ tư được hạn chế bằng trình duyệt khóa, nằm ngoài phạm vi phân tích hình ảnh của đồ án.
 
 \subsection{Các hệ thống hiện có}
 Bảng~\ref{tab:khao_sat} so sánh một số hệ thống và nghiên cứu tiêu biểu. Các hệ thống thương mại như Proctorio, Honorlock là tiện ích mở rộng của trình duyệt, ghi hình webcam, màn hình và âm thanh rồi gắn cờ các đoạn đáng ngờ; ProctorU kết hợp giám thị là người thật theo dõi qua video. Honorlock và một số dịch vụ khác cho phép dùng điện thoại để quét phòng thi trước giờ làm bài, nhưng không dùng điện thoại như một luồng giám sát liên tục. Nghiên cứu của Atoum và cộng sự~\cite{atoum2017automated} dùng thêm một camera đeo trên đầu để thấy những gì thí sinh nhìn thấy, đạt kết quả tốt nhưng cần thiết bị chuyên dụng. Đánh giá của Hussein và cộng sự~\cite{hussein2020evaluation} cũng nhận xét rằng các công cụ tự động thường tạo nhiều cờ cảnh báo khiến giảng viên tốn công xem lại.
@@ -24,56 +24,66 @@ Giám sát qua cuộc gọi video & 1 webcam & Không & Đơn giản, con ngư�
 Proctorio, Honorlock & 1 webcam + màn hình & Có (mặt, hướng nhìn, âm thanh) & Tích hợp LMS, có bằng chứng & Đóng, trả phí, điểm mù dưới bàn \\ \hline
 ProctorU & 1 webcam & Một phần + người thật & Độ tin cậy cao & Chi phí cao, phụ thuộc nhân lực \\ \hline
 Atoum và cộng sự~\cite{atoum2017automated} & Webcam + camera đeo đầu & Có & Thấy được góc nhìn của thí sinh & Cần thiết bị chuyên dụng \\ \hline
-\textbf{Đồ án này} & Webcam + điện thoại & Có, kết hợp 2 góc & Thiết bị sẵn có, giảm báo động nhầm, chạy cục bộ & Cần thí sinh đặt điện thoại đúng vị trí \\ \hline
+Pearson OnVUE, Kryterion, PSI (thi chứng chỉ tại nhà) & 1 webcam + micro, quét phòng trước giờ thi & Một phần + giám thị người thật & Quy chế chặt, phần mềm khóa máy riêng & Cấm nói hoàn toàn, chi phí cao, điểm mù dưới bàn \\ \hline
+\textbf{Đồ án này} & Webcam + điện thoại + micro & Có, kết hợp 2 góc và âm thanh--hình ảnh & Thiết bị sẵn có, giảm báo động nhầm, cho phép đọc nhỏ, dữ liệu lưu tại Việt Nam & Cần thí sinh đặt điện thoại đúng vị trí \\ \hline
 \end{tabular}
 \caption{So sánh một số hệ thống giám sát thi trực tuyến}
 \label{tab:khao_sat}
 \end{table}
 
+\subsection{Quy chế của các hãng tổ chức thi chứng chỉ tại nhà}
+\label{subsection:2.1.quy_che}
+Mô hình sản phẩm mà đồ án hướng tới là các kỳ thi chứng chỉ trực tuyến tại nhà. Theo hướng dẫn dành cho thí sinh công bố trên trang hỗ trợ của Pearson OnVUE~\cite{pearsononvue}, Kryterion Webassessor~\cite{kryterion} và PSI~\cite{psi}, các hãng này có một số điểm chung: thí sinh phải cài phần mềm hoặc trình duyệt khóa của hãng; phải dùng webcam và micro trong suốt buổi thi; phải quay camera quanh phòng và mặt bàn trước giờ thi; không có người khác trong phòng; và giám thị là người thật theo dõi hình ảnh, âm thanh, có quyền nhắc nhở, tạm dừng hoặc hủy bài thi. Về âm thanh, quy chế của các hãng này \emph{cấm thí sinh nói hoặc đọc thành tiếng} câu hỏi trong suốt thời gian làm bài, kể cả lẩm nhẩm.
+
+Đồ án chủ động chọn một quy định khác: \emph{cho phép thí sinh đọc nhỏ câu hỏi}. Lý do là nhiều người có thói quen đọc thầm thành tiếng khi tập trung, nhất là với câu hỏi dài hoặc bằng ngoại ngữ; cấm hoàn toàn khiến hệ thống tự động phải cảnh báo mọi tiếng động có dạng giọng nói, làm tăng báo động nhầm và gây áp lực cho thí sinh trung thực. Để quy định này không bị lợi dụng, hệ thống cần trả lời được hai câu hỏi thay vì một: giọng nói có \emph{to hơn mức đọc nhỏ} của chính thí sinh đó không, và giọng nói có \emph{đến từ thí sinh} không. Câu hỏi thứ nhất được giải quyết bằng bước hiệu chỉnh riêng cho từng thí sinh: trước giờ thi, hệ thống đo mức ồn nền khi im lặng và mức âm lượng khi thí sinh đọc nhỏ một câu mẫu, rồi đặt ngưỡng tương đối theo hai mức này. Câu hỏi thứ hai được giải quyết bằng cách đối chiếu âm thanh với cử động miệng quan sát được ở camera chính (Mục~\ref{section:5.am_thanh}). Lưu ý rằng các thông tin về quy chế ở trên được tổng hợp từ tài liệu công khai của các hãng tại thời điểm khảo sát và có thể thay đổi theo thời gian.
+
 \subsection{Yêu cầu rút ra}
-Từ khảo sát, hệ thống cần có các tính năng quan trọng sau: (i) thí sinh tự kết nối thêm một camera phụ bằng điện thoại mà không phải cài ứng dụng; (ii) xác thực danh tính bằng khuôn mặt trước giờ thi và định kỳ trong giờ thi; (iii) phát hiện tự động các hành vi nghi vấn ở cả hai góc nhìn; (iv) chỉ cảnh báo khi có đủ bằng chứng về thời gian hoặc được xác nhận từ hai góc, để giảm báo động nhầm; (v) cung cấp ảnh và đoạn video bằng chứng để giám thị ra quyết định nhanh; và (vi) có công cụ đo đạc định lượng hiệu quả của việc dùng hai camera.
+Từ khảo sát, hệ thống cần có các tính năng quan trọng sau: (i) thí sinh tự kết nối thêm một camera phụ bằng điện thoại mà không phải cài ứng dụng; (ii) xác thực danh tính bằng khuôn mặt trước giờ thi và định kỳ trong giờ thi; (iii) phát hiện tự động các hành vi nghi vấn ở cả hai góc nhìn; (iv) chỉ cảnh báo khi có đủ bằng chứng về thời gian hoặc được xác nhận từ hai góc, để giảm báo động nhầm; (v) cung cấp ảnh, đoạn video và đoạn âm thanh bằng chứng để giám thị ra quyết định nhanh; (vi) có công cụ đo đạc định lượng hiệu quả của việc dùng hai camera. Bối cảnh thi tại nhà bổ sung thêm: (vii) máy tính làm bài phải chạy trong trình duyệt khóa và máy chủ phải kiểm chứng được điều này; (viii) giám sát âm thanh, cho phép đọc nhỏ nhưng phát hiện giọng nói lạ và tạm dừng bài thi khi môi trường quá ồn; (ix) truyền hai luồng camera và âm thanh đồng bộ trên đường truyền Internet gia đình có băng thông hạn chế; và (x) thu thập, lưu trữ dữ liệu cá nhân có sự đồng ý của thí sinh, có thời hạn và tại Việt Nam.
 
 \section{Tổng quan chức năng}
 \label{section:2.2}
 
 \subsection{Biểu đồ use case tổng quát}
 \label{subsection:2.2.1}
-Hệ thống có ba tác nhân. \emph{Thí sinh} là người làm bài thi trên máy tính có webcam. \emph{Điện thoại (camera phụ)} là tác nhân thiết bị: một trình duyệt trên điện thoại của thí sinh, được xác thực bằng mã QR riêng cho từng lượt thi, có nhiệm vụ gửi hình ảnh góc bên hông. \emph{Giám thị} là người tạo ca thi, theo dõi và xử lý cảnh báo. Ngoài ra, \emph{bộ giám sát tự động} là một tác nhân hệ thống chạy nền, phân tích hình ảnh và phát sinh cảnh báo. Biểu đồ use case tổng quát được thể hiện trong Hình~\ref{fig:usecase_tong_quat}.
+Hệ thống có ba tác nhân. \emph{Thí sinh} là người làm bài thi trên máy tính có webcam và micro, trang thi chạy trong Safe Exam Browser. \emph{Điện thoại (camera phụ)} là tác nhân thiết bị: một trình duyệt thông thường trên điện thoại của thí sinh, được xác thực bằng mã QR riêng cho từng lượt thi, có nhiệm vụ gửi hình ảnh góc cạnh bàn. \emph{Giám thị} là người tạo ca thi, theo dõi và xử lý cảnh báo. Ngoài ra, \emph{bộ giám sát tự động} là một tác nhân hệ thống chạy nền, phân tích hình ảnh và âm thanh, phát sinh cảnh báo và tạm dừng bài thi khi cần. Biểu đồ use case tổng quát được thể hiện trong Hình~\ref{fig:usecase_tong_quat}.
 
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[
-  uc/.style={ellipse, draw, minimum width=4.2cm, minimum height=0.85cm, align=center, font=\small},
+  uc/.style={ellipse, draw, minimum width=4.4cm, minimum height=0.78cm, align=center, font=\small, inner sep=1pt},
   actor/.style={draw, rounded corners, fill=gray!15, minimum width=2.2cm, minimum height=0.9cm, align=center, font=\small},
   >=Stealth]
-  \node[draw, dashed, minimum width=7.2cm, minimum height=10.8cm] (sys) at (0,0) {};
-  \node[font=\small\bfseries] at (0,5.1) {Hệ thống thi trực tuyến đa camera};
-  \node[uc] (u1) at (0,4.2)  {Đăng nhập};
-  \node[uc] (u2) at (0,3.0)  {Kiểm tra trước giờ thi};
-  \node[uc] (u3) at (0,1.8)  {Kết nối camera phụ};
-  \node[uc] (u4) at (0,0.6)  {Làm bài thi};
-  \node[uc] (u5) at (0,-0.6) {Giám sát tự động};
-  \node[uc] (u6) at (0,-1.8) {Quản lý ca thi};
-  \node[uc] (u7) at (0,-3.0) {Giám sát trực tiếp};
-  \node[uc] (u8) at (0,-4.2) {Xử lý cảnh báo};
-  \node[actor] (ts) at (-5.6,2.4) {Thí sinh};
-  \node[actor] (dt) at (-5.6,0.0) {Điện thoại\\(camera phụ)};
-  \node[actor] (gt) at (5.6,-1.0) {Giám thị};
-  \node[actor] (auto) at (-5.6,-2.6) {Bộ giám sát\\tự động};
-  \foreach \uc in {u1,u2,u4} \draw (ts) -- (\uc);
+  \node[draw, dashed, minimum width=7.2cm, minimum height=12.4cm] (sys) at (0,0) {};
+  \node[font=\small\bfseries] at (0,5.85) {Hệ thống thi trực tuyến đa camera};
+  \node[uc] (u1) at (0,5.0)  {Đăng nhập};
+  \node[uc] (u2) at (0,4.0)  {Kiểm tra trước giờ thi};
+  \node[uc] (u9) at (0,3.0)  {Hiệu chỉnh micro};
+  \node[uc] (u3) at (0,2.0)  {Kết nối camera phụ};
+  \node[uc] (u4) at (0,1.0)  {Làm bài thi};
+  \node[uc] (u5) at (0,0.0)  {Giám sát tự động};
+  \node[uc] (u10) at (0,-1.0) {Tạm dừng / tiếp tục bài thi};
+  \node[uc] (u6) at (0,-2.0) {Quản lý ca thi};
+  \node[uc] (u11) at (0,-3.0) {Tải tệp cấu hình SEB};
+  \node[uc] (u7) at (0,-4.0) {Giám sát trực tiếp};
+  \node[uc] (u8) at (0,-5.0) {Xử lý cảnh báo};
+  \node[actor] (ts) at (-5.6,3.4) {Thí sinh};
+  \node[actor] (dt) at (-5.6,1.2) {Điện thoại\\(camera phụ)};
+  \node[actor] (gt) at (5.6,-2.0) {Giám thị};
+  \node[actor] (auto) at (-5.6,-1.4) {Bộ giám sát\\tự động};
+  \foreach \uc in {u1,u2,u9,u4} \draw (ts) -- (\uc);
   \draw (dt) -- (u3);
-  \draw (auto) -- (u5);
-  \foreach \uc in {u1,u6,u7,u8} \draw (gt) -- (\uc);
+  \foreach \uc in {u5,u10} \draw (auto) -- (\uc);
+  \foreach \uc in {u1,u10,u6,u11,u7,u8} \draw (gt) -- (\uc);
 \end{tikzpicture}
 \caption{Biểu đồ use case tổng quát}
 \label{fig:usecase_tong_quat}
 \end{figure}
 
-Các use case chính gồm: \emph{Đăng nhập} dùng chung cho thí sinh và giám thị; \emph{Kiểm tra trước giờ thi} gồm mở webcam, xác thực khuôn mặt và chờ kết nối camera phụ; \emph{Kết nối camera phụ} do điện thoại thực hiện sau khi quét mã QR; \emph{Làm bài thi} gồm xem câu hỏi, chọn đáp án, nộp bài; \emph{Giám sát tự động} phân tích hình ảnh và phát cảnh báo; \emph{Quản lý ca thi}, \emph{Giám sát trực tiếp} và \emph{Xử lý cảnh báo} là các nhóm chức năng của giám thị.
+Các use case chính gồm: \emph{Đăng nhập} dùng chung cho thí sinh và giám thị; \emph{Kiểm tra trước giờ thi} gồm kiểm tra môi trường Safe Exam Browser, đồng ý thu hình và thu âm, mở webcam, xác thực khuôn mặt và chờ kết nối camera phụ; \emph{Hiệu chỉnh micro} đo mức ồn nền và mức đọc nhỏ của thí sinh; \emph{Kết nối camera phụ} do điện thoại thực hiện sau khi quét mã QR; \emph{Làm bài thi} gồm xem câu hỏi, chọn đáp án, nộp bài; \emph{Giám sát tự động} phân tích hình ảnh, âm thanh và phát cảnh báo; \emph{Tạm dừng / tiếp tục bài thi} do bộ giám sát tự động khởi phát khi môi trường quá ồn, và do giám thị mở lại khi bài thi đã bị dừng nhiều lần; \emph{Quản lý ca thi}, \emph{Tải tệp cấu hình SEB}, \emph{Giám sát trực tiếp} và \emph{Xử lý cảnh báo} là các nhóm chức năng của giám thị.
 
 \subsection{Biểu đồ use case phân rã ``Quản lý ca thi''}
 \label{subsection:2.2.2}
-Use case \emph{Quản lý ca thi} được phân rã thành: tạo, sửa, xóa ca thi (tên, thời lượng, bắt buộc camera phụ hay không, xáo trộn câu hỏi, bật ghi dữ liệu thô phục vụ đánh giá); soạn câu hỏi trắc nghiệm trực tiếp hoặc nhập từ tệp JSON/CSV; tạo tài khoản thí sinh và tải ảnh chân dung tham chiếu; gán thí sinh vào ca thi; và xem bảng kết quả gồm điểm bài thi và điểm rủi ro.
+Use case \emph{Quản lý ca thi} được phân rã thành: tạo, sửa, xóa ca thi (tên, thời lượng, bắt buộc camera phụ hay không, xáo trộn câu hỏi, bật ghi dữ liệu thô phục vụ đánh giá); soạn câu hỏi trắc nghiệm trực tiếp hoặc nhập từ tệp JSON/CSV; tạo tài khoản thí sinh và tải ảnh chân dung tham chiếu; gán thí sinh vào ca thi; xem bảng kết quả gồm điểm bài thi và điểm rủi ro (Hình~\ref{fig:usecase_quan_ly}). Use case \emph{Tải tệp cấu hình SEB} mở rộng từ quản lý ca thi: giám thị tải tệp \texttt{.seb} do máy chủ sinh cho ca thi để gửi cho thí sinh, hoặc nhập Config Key lấy từ công cụ cấu hình của SEB nếu tự soạn tệp cấu hình.
 
 \begin{figure}[H]
 \centering
@@ -88,36 +98,39 @@ Use case \emph{Quản lý ca thi} được phân rã thành: tạo, sửa, xóa 
   \node[uc] (c) at (3.6,0.0)  {Nhập câu hỏi từ tệp};
   \node[uc] (d) at (3.6,-1.2) {Quản lý thí sinh,\\ảnh tham chiếu};
   \node[uc] (e) at (3.6,-2.4) {Xem kết quả};
+  \node[uc] (f) at (3.6,-3.6) {Tải tệp \texttt{.seb},\\nhập Config Key};
   \draw (gt) -- (m);
-  \foreach \x in {a,b,c,d,e} \draw[-{Stealth}, dashed] (\x) -- node[font=\scriptsize, fill=white, inner sep=1pt]{extend} (m);
+  \foreach \x in {a,b,c,d,e,f} \draw[-{Stealth}, dashed] (\x) -- node[font=\scriptsize, fill=white, inner sep=1pt]{extend} (m);
 \end{tikzpicture}
 \caption{Phân rã use case Quản lý ca thi}
 \label{fig:usecase_quan_ly}
 \end{figure}
 
 \subsection{Biểu đồ use case phân rã ``Xử lý cảnh báo''}
-Use case \emph{Xử lý cảnh báo} gồm: xem dòng thời gian sự kiện của một lượt thi, xem ảnh chụp đã chú thích và phát đoạn video bằng chứng của hai camera, xác nhận gian lận kèm ghi chú, và bác bỏ cảnh báo. Khi giám thị bác bỏ, điểm rủi ro của lượt thi được tính lại ngay lập tức. Use case \emph{Giám sát trực tiếp} gồm xem lưới tổng quan mọi thí sinh với ảnh trực tiếp tần suất thấp, xem chi tiết một thí sinh với ảnh tần suất cao kèm trạng thái của từng luật, và nhận luồng cảnh báo thời gian thực.
+Use case \emph{Xử lý cảnh báo} gồm: xem dòng thời gian sự kiện của một lượt thi, xem ảnh chụp đã chú thích, phát đoạn video bằng chứng của hai camera và nghe đoạn âm thanh đi kèm, xác nhận gian lận kèm ghi chú, và bác bỏ cảnh báo. Khi giám thị bác bỏ, điểm rủi ro của lượt thi được tính lại ngay lập tức. Use case \emph{Giám sát trực tiếp} gồm xem lưới tổng quan mọi thí sinh với ảnh trực tiếp tần suất thấp, xem chi tiết một thí sinh với ảnh tần suất cao kèm trạng thái của từng luật, mức âm thanh, băng thông, bậc chất lượng ảnh và độ lệch đồng bộ của từng camera, nhận luồng cảnh báo thời gian thực và thông báo khi bài thi của thí sinh bị tạm dừng.
 
 \subsection{Quy trình nghiệp vụ}
 \label{subsection:2.2.3}
-Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca thi, kết hợp nhiều use case của cả thí sinh, điện thoại, giám thị và bộ giám sát tự động (Hình~\ref{fig:quy_trinh}). Giám thị chuẩn bị ca thi trước; đến giờ thi, thí sinh đăng nhập, xác thực khuôn mặt, quét QR để kết nối điện thoại và đặt điện thoại ở bên hông. Khi đủ điều kiện, thí sinh bắt đầu làm bài, đồng thời bộ giám sát tự động bắt đầu phân tích. Mỗi cảnh báo được gửi tới giám thị, giám thị xem bằng chứng rồi xác nhận hoặc bác bỏ. Sau khi thí sinh nộp bài hoặc hết giờ, hệ thống chấm điểm và kết thúc giám sát.
+Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca thi, kết hợp nhiều use case của cả thí sinh, điện thoại, giám thị và bộ giám sát tự động (Hình~\ref{fig:quy_trinh}). Giám thị chuẩn bị ca thi và gửi tệp cấu hình SEB cho thí sinh; đến giờ thi, thí sinh mở tệp này bằng SEB, đăng nhập, đọc và xác nhận đồng ý thu hình, thu âm, xác thực khuôn mặt, quét QR để kết nối điện thoại, đặt điện thoại ở cạnh bàn và hiệu chỉnh micro. Khi đủ điều kiện, thí sinh bắt đầu làm bài, đồng thời bộ giám sát tự động bắt đầu phân tích hình ảnh và âm thanh. Mỗi cảnh báo được gửi tới giám thị, giám thị xem bằng chứng rồi xác nhận hoặc bác bỏ. Nếu môi trường quá ồn, bài thi tự tạm dừng và tự tiếp tục khi yên lặng trở lại; thời gian tạm dừng được cộng bù vào thời gian làm bài. Sau khi thí sinh nộp bài hoặc hết giờ, hệ thống chấm điểm và kết thúc giám sát.
 
 \begin{figure}[H]
 \centering
-\begin{tikzpicture}[node distance=0.45cm,
-  box/.style={draw, rounded corners, align=center, font=\small, minimum width=5.6cm, minimum height=0.7cm},
+\begin{tikzpicture}[node distance=0.4cm,
+  box/.style={draw, rounded corners, align=center, font=\small, minimum width=6.4cm, minimum height=0.66cm},
   dec/.style={draw, diamond, aspect=2.6, align=center, font=\small, inner sep=1pt},
   >=Stealth]
-  \node[box, fill=gray!10] (s1) {Giám thị tạo ca thi, câu hỏi, gán thí sinh};
-  \node[box, below=of s1] (s2) {Thí sinh đăng nhập, mở webcam};
-  \node[box, below=of s2] (s3) {Xác thực khuôn mặt với ảnh tham chiếu};
-  \node[box, below=of s3] (s4) {Quét mã QR, đặt điện thoại bên hông};
-  \node[dec, below=of s4] (d1) {Đủ điều kiện?};
-  \node[box, below=0.5cm of d1] (s5) {Làm bài thi \quad$\parallel$\quad Giám sát tự động};
-  \node[box, below=of s5] (s6) {Cảnh báo + bằng chứng gửi tới giám thị};
+  \node[box, fill=gray!10] (s1) {Giám thị tạo ca thi, gán thí sinh, gửi tệp \texttt{.seb}};
+  \node[box, below=of s1] (s2) {Thí sinh mở \texttt{.seb} bằng SEB, đăng nhập};
+  \node[box, below=of s2] (s2b) {Đồng ý thu hình, thu âm; mở webcam, micro};
+  \node[box, below=of s2b] (s3) {Xác thực khuôn mặt với ảnh tham chiếu};
+  \node[box, below=of s3] (s4) {Quét mã QR, đặt điện thoại ở cạnh bàn};
+  \node[box, below=of s4] (s4b) {Hiệu chỉnh micro: im lặng 3 s, đọc nhỏ câu mẫu};
+  \node[dec, below=of s4b] (d1) {Đủ điều kiện?};
+  \node[box, below=0.45cm of d1] (s5) {Làm bài thi \quad$\parallel$\quad Giám sát hình ảnh + âm thanh};
+  \node[box, below=of s5] (s6) {Cảnh báo + bằng chứng gửi tới giám thị;\\ồn lớn: tạm dừng, tự tiếp tục, bù giờ};
   \node[box, below=of s6] (s7) {Giám thị xác nhận hoặc bác bỏ};
   \node[box, below=of s7, fill=gray!10] (s8) {Nộp bài / hết giờ: chấm điểm, dừng giám sát};
-  \draw[->] (s1) -- (s2); \draw[->] (s2) -- (s3); \draw[->] (s3) -- (s4); \draw[->] (s4) -- (d1);
+  \draw[->] (s1) -- (s2); \draw[->] (s2) -- (s2b); \draw[->] (s2b) -- (s3); \draw[->] (s3) -- (s4); \draw[->] (s4) -- (s4b); \draw[->] (s4b) -- (d1);
   \draw[->] (d1) -- node[right, font=\scriptsize]{có} (s5);
   \draw[->] (d1.east) -- ++(1.2,0) |- node[pos=0.25, right, font=\scriptsize]{không} (s3.east);
   \draw[->] (s5) -- (s6); \draw[->] (s6) -- (s7); \draw[->] (s7) -- (s8);
@@ -129,6 +142,8 @@ Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca
 \section{Đặc tả chức năng}
 \label{section:2.3}
 
+Mục này đặc tả các use case quan trọng nhất: Kiểm tra trước giờ thi (Bảng~\ref{tab:uc_kiem_tra}), Kết nối camera phụ (Bảng~\ref{tab:uc_camera_phu}), Giám sát tự động (Bảng~\ref{tab:uc_giam_sat}), Tạm dừng / tiếp tục bài thi (Bảng~\ref{tab:uc_tam_dung}) và Xử lý cảnh báo (Bảng~\ref{tab:uc_xu_ly}).
+
 \subsection{Đặc tả use case ``Kiểm tra trước giờ thi''}
 \begin{table}[H]
 \centering
@@ -137,22 +152,28 @@ Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca
 \hline
 \textbf{Tên use case} & Kiểm tra trước giờ thi \\ \hline
 \textbf{Tác nhân} & Thí sinh \\ \hline
-\textbf{Tiền điều kiện} & Thí sinh đã đăng nhập và có tên trong ca thi; lượt thi chưa nộp bài \\ \hline
+\textbf{Tiền điều kiện} & Thí sinh đã mở tệp \texttt{.seb} của ca thi bằng SEB, đã đăng nhập và có tên trong ca thi; lượt thi chưa nộp bài \\ \hline
 \textbf{Luồng chính} &
-1. Thí sinh chọn ca thi và nhấn ``Vào phòng thi''.\newline
+1. Thí sinh chọn ca thi và nhấn ``Vào phòng thi''; máy chủ kiểm tra yêu cầu đến từ SEB với đúng cấu hình của ca thi.\newline
 2. Hệ thống tạo lượt thi (nếu chưa có), sinh mã QR chứa đường dẫn và mã bí mật cho điện thoại.\newline
-3. Trình duyệt xin quyền camera, hiển thị webcam và bắt đầu gửi khung hình tới máy chủ.\newline
-4. Thí sinh nhấn ``Chụp \& xác thực khuôn mặt''; hệ thống so khớp với ảnh tham chiếu và thông báo kết quả.\newline
-5. Thí sinh quét QR bằng điện thoại (use case Kết nối camera phụ); trang kiểm tra cập nhật trạng thái ``Đã kết nối''.\newline
-6. Khi đủ ba điều kiện, nút ``Bắt đầu làm bài'' được kích hoạt; thí sinh nhấn để bắt đầu. \\ \hline
+3. Hệ thống hiển thị nội dung đồng ý: thu hình từ hai camera và thu âm từ micro, mục đích, thời hạn lưu 30 ngày, người được xem; thí sinh tự đánh dấu và xác nhận.\newline
+4. Trình duyệt xin quyền camera và micro, hiển thị webcam và bắt đầu gửi khung hình, âm thanh tới máy chủ.\newline
+5. Thí sinh nhấn ``Chụp \& xác thực khuôn mặt''; hệ thống so khớp với ảnh tham chiếu và thông báo kết quả.\newline
+6. Thí sinh quét QR bằng điện thoại (use case Kết nối camera phụ); trang kiểm tra cập nhật trạng thái ``Đã kết nối''.\newline
+7. Thí sinh thực hiện use case Hiệu chỉnh micro (Phụ lục~A).\newline
+8. Khi đủ các điều kiện (đã đồng ý, đã xác thực, đủ camera, micro hoạt động và đã hiệu chỉnh), nút ``Bắt đầu làm bài'' được kích hoạt; thí sinh nhấn để bắt đầu. \\ \hline
 \textbf{Luồng thay thế} &
-4a. Không thấy khuôn mặt hoặc thấy nhiều khuôn mặt: hệ thống yêu cầu chụp lại.\newline
-4b. Độ tương đồng dưới ngưỡng: hệ thống báo không khớp, thí sinh không thể bắt đầu.\newline
-4c. Thí sinh chưa có ảnh tham chiếu: hệ thống đăng ký khuôn mặt hiện tại làm tham chiếu và đánh dấu để giám thị kiểm tra.\newline
-5a. Ca thi không bắt buộc camera phụ: bỏ qua bước 5. \\ \hline
+1a. Yêu cầu không đến từ SEB hoặc sai cấu hình: máy chủ trả lỗi \texttt{SEB\_REQUIRED}, trang hiển thị hướng dẫn tải và mở tệp \texttt{.seb}.\newline
+3a. Thí sinh không đồng ý: không thể bắt đầu làm bài; máy chủ từ chối yêu cầu bắt đầu nếu chưa ghi nhận đồng ý.\newline
+5a. Không thấy khuôn mặt hoặc thấy nhiều khuôn mặt: hệ thống yêu cầu chụp lại.\newline
+5b. Độ tương đồng dưới ngưỡng: hệ thống báo không khớp, thí sinh không thể bắt đầu.\newline
+5c. Thí sinh chưa có ảnh tham chiếu: hệ thống đăng ký khuôn mặt hiện tại làm tham chiếu và đánh dấu để giám thị kiểm tra.\newline
+6a. Ca thi không bắt buộc camera phụ: bỏ qua bước 6.\newline
+7a. Micro không hoạt động hoặc bị từ chối quyền: hệ thống yêu cầu cấp quyền, thí sinh không thể bắt đầu. \\ \hline
 \textbf{Hậu điều kiện} & Lượt thi ở trạng thái ``đang làm bài'', bộ giám sát tự động được kích hoạt \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Kiểm tra trước giờ thi}
+\label{tab:uc_kiem_tra}
 \end{table}
 
 \subsection{Đặc tả use case ``Kết nối camera phụ''}
@@ -163,20 +184,22 @@ Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca
 \hline
 \textbf{Tên use case} & Kết nối camera phụ \\ \hline
 \textbf{Tác nhân} & Điện thoại (camera phụ) \\ \hline
-\textbf{Tiền điều kiện} & Điện thoại cùng mạng cục bộ với máy chủ; thí sinh đang ở trang kiểm tra trước giờ thi \\ \hline
+\textbf{Tiền điều kiện} & Điện thoại có kết nối Internet (Wi-Fi hoặc di động); thí sinh đang ở trang kiểm tra trước giờ thi \\ \hline
 \textbf{Luồng chính} &
-1. Thí sinh quét mã QR, trình duyệt điện thoại mở trang camera phụ qua HTTPS.\newline
+1. Thí sinh quét mã QR, trình duyệt thông thường của điện thoại mở trang camera phụ qua HTTPS (không cần SEB).\newline
 2. Trang xin quyền camera sau của điện thoại và hiển thị hình ảnh.\newline
-3. Trang đồng bộ đồng hồ với máy chủ, mở WebSocket với mã bí mật trong QR và gửi khung hình liên tục.\newline
-4. Thí sinh chạm vào ảnh để đặt đường mép bàn và nhấn ``Lưu mép bàn''.\newline
+3. Trang đồng bộ đồng hồ với máy chủ, mở WebSocket với mã bí mật trong QR, nhận tần số lưới chụp và gửi khung hình tại các mốc của lưới thời gian.\newline
+4. Thí sinh đặt điện thoại ở cạnh bàn sao cho thấy được hai tay và mặt bàn, chạm vào ảnh để đặt đường mép bàn và nhấn ``Lưu mép bàn''.\newline
 5. Máy chủ ghi nhận camera phụ đã kết nối và thông báo cho trang của thí sinh và giám thị. \\ \hline
 \textbf{Luồng thay thế} &
-1a. Trình duyệt cảnh báo chứng chỉ tự ký: thí sinh chọn tiếp tục truy cập.\newline
+1a. Ở chế độ chạy trong mạng cục bộ với chứng chỉ tự ký, trình duyệt cảnh báo chứng chỉ: thí sinh chọn tiếp tục truy cập.\newline
 3a. Mã bí mật sai hoặc lượt thi đã nộp: máy chủ từ chối kết nối, trang hiển thị lỗi.\newline
-3b. Mất kết nối giữa giờ thi: trang tự kết nối lại; nếu mất quá thời gian cho phép, hệ thống ghi sự kiện ``Mất camera''. \\ \hline
+3b. Mất kết nối giữa giờ thi: trang tự kết nối lại; nếu mất quá thời gian cho phép, hệ thống ghi sự kiện ``Mất camera''.\newline
+3c. Đường truyền nghẽn: trang tự hạ chất lượng ảnh, khi đã ở mức thấp nhất thì giảm tần số chụp nhưng vẫn giữ đúng lưới thời gian. \\ \hline
 \textbf{Hậu điều kiện} & Luồng khung hình của camera phụ được đưa vào bộ đệm của lượt thi \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Kết nối camera phụ}
+\label{tab:uc_camera_phu}
 \end{table}
 
 \subsection{Đặc tả use case ``Giám sát tự động''}
@@ -193,14 +216,42 @@ Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca
 2. Chạy các mô hình theo lịch tần suất, suy ra đặc trưng hành vi cho từng camera.\newline
 3. Với mỗi luật hành vi, xác định bằng chứng của từng camera và mức xác nhận; cập nhật thời lượng liên tục.\newline
 4. Nếu thời lượng vượt ngưỡng ứng với mức xác nhận, tạo sự kiện, lưu ảnh chú thích, gửi cảnh báo tới giám thị và nhắc nhở thí sinh.\newline
-5. Sau vài giây, cắt đoạn video bằng chứng từ bộ đệm của cả hai camera và đính kèm vào sự kiện.\newline
-6. Định kỳ xác thực lại khuôn mặt với ảnh tham chiếu. \\ \hline
+5. Sau vài giây, cắt đoạn video bằng chứng từ bộ đệm của cả hai camera cùng đoạn âm thanh tương ứng và đính kèm vào sự kiện.\newline
+6. Với mỗi gói âm thanh 200~ms: đo độ to, phát hiện giọng nói, đối chiếu với trạng thái miệng của thí sinh ở camera chính và cập nhật các luật âm thanh.\newline
+7. Định kỳ xác thực lại khuôn mặt với ảnh tham chiếu. \\ \hline
 \textbf{Luồng thay thế} &
 1a. Camera phụ không có khung hình hợp lệ: các luật chỉ dùng bằng chứng từ camera chính.\newline
-6a. Hai lần xác thực liên tiếp không khớp: phát sự kiện ``Sai danh tính''. \\ \hline
+6a. Tiếng ồn vượt ngưỡng đủ lâu: thực hiện use case Tạm dừng / tiếp tục bài thi.\newline
+6b. Không nhận được âm thanh quá 3~s: phát sự kiện ``Mất tín hiệu micro''.\newline
+7a. Hai lần xác thực liên tiếp không khớp: phát sự kiện ``Sai danh tính''. \\ \hline
 \textbf{Hậu điều kiện} & Các sự kiện được lưu trong CSDL kèm bằng chứng; điểm rủi ro được cập nhật \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Giám sát tự động}
+\label{tab:uc_giam_sat}
+\end{table}
+
+\subsection{Đặc tả use case ``Tạm dừng / tiếp tục bài thi''}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3cm}|p{11cm}|}
+\hline
+\textbf{Tên use case} & Tạm dừng / tiếp tục bài thi \\ \hline
+\textbf{Tác nhân} & Bộ giám sát tự động (khởi phát), giám thị (mở lại thủ công) \\ \hline
+\textbf{Tiền điều kiện} & Lượt thi đang làm bài; máy chủ đang nhận âm thanh từ micro của thí sinh \\ \hline
+\textbf{Luồng chính} &
+1. Độ to âm thanh vượt ngưỡng ồn của thí sinh liên tục từ 1,5~s trở lên; hệ thống ghi sự kiện ``Tiếng ồn lớn'' kèm đoạn âm thanh.\newline
+2. Hệ thống tạm dừng lượt thi: ghi thời điểm dừng, tăng số lần dừng, ngừng đếm giờ; trang thi của thí sinh che câu hỏi bằng lớp thông báo; giám thị nhận thông báo tạm dừng.\newline
+3. Trong khi dừng, máy chủ từ chối yêu cầu tải đề và lưu đáp án.\newline
+4. Khi âm thanh dưới ngưỡng liên tục 5~s, hệ thống tự tiếp tục: cộng thời gian đã dừng vào hạn nộp bài, mở lại trang thi. \\ \hline
+\textbf{Luồng thay thế} &
+4a. Từ lần tạm dừng thứ 4 trở đi: hệ thống không tự tiếp tục; giám thị xem bằng chứng, trao đổi với thí sinh nếu cần rồi nhấn ``Mở lại bài thi''.\newline
+4b. Thí sinh nộp bài trong khi đang dừng: hệ thống chốt thời gian dừng và nộp bài bình thường.\newline
+4c. Thí sinh tải lại trang khi đang dừng: trang nhận lại trạng thái dừng ngay khi kết nối. \\ \hline
+\textbf{Hậu điều kiện} & Lượt thi trở lại trạng thái làm bài; tổng thời gian dừng được bù vào thời gian làm bài \\ \hline
+\end{tabular}
+\caption{Đặc tả use case Tạm dừng / tiếp tục bài thi}
+\label{tab:uc_tam_dung}
 \end{table}
 
 \subsection{Đặc tả use case ``Xử lý cảnh báo''}
@@ -215,29 +266,34 @@ Quy trình nghiệp vụ quan trọng nhất là quy trình tổ chức một ca
 \textbf{Luồng chính} &
 1. Giám thị chọn một thí sinh trên màn hình giám sát hoặc chọn một cảnh báo trong luồng cảnh báo.\newline
 2. Hệ thống hiển thị ảnh trực tiếp hai camera, dòng thời gian và danh sách sự kiện.\newline
-3. Giám thị chọn một sự kiện; hệ thống hiển thị loại hành vi, các camera xác nhận, thời lượng và phát đoạn video bằng chứng.\newline
+3. Giám thị chọn một sự kiện; hệ thống hiển thị loại hành vi, các camera (hoặc micro) xác nhận, thời lượng, phát đoạn video và đoạn âm thanh bằng chứng.\newline
 4. Giám thị nhập ghi chú và chọn ``Xác nhận gian lận'' hoặc ``Bác bỏ''.\newline
 5. Hệ thống lưu kết quả, tính lại điểm rủi ro và cập nhật cho mọi giám thị đang theo dõi. \\ \hline
 \textbf{Luồng thay thế} & 3a. Đoạn video chưa sẵn sàng: hiển thị ảnh chụp tại thời điểm cảnh báo. \\ \hline
 \textbf{Hậu điều kiện} & Trạng thái sự kiện là ``đã xác nhận'' hoặc ``đã bác bỏ'' \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Xử lý cảnh báo}
+\label{tab:uc_xu_ly}
 \end{table}
 
-Các use case còn lại (Làm bài thi, Quản lý ca thi) được đặc tả trong Phụ lục~A.
+Các use case còn lại (Làm bài thi, Quản lý ca thi, Hiệu chỉnh micro, Tải tệp cấu hình SEB) được đặc tả trong Phụ lục~A.
 
 \section{Yêu cầu phi chức năng}
 \label{section:2.4}
-\textbf{Hiệu năng và độ trễ.} Hệ thống phải xử lý thời gian thực trên một máy tính cá nhân không bắt buộc có GPU: tối thiểu 5 vòng phân tích mỗi giây cho mỗi thí sinh ở cấu hình hai camera, độ trễ từ lúc chụp khung hình đến khi phân tích xong dưới 500~ms, và cảnh báo được hiển thị cho giám thị trong vòng một giây sau khi thỏa điều kiện luật. Băng thông mỗi camera giới hạn ở mức ảnh JPEG 640 điểm ảnh chiều rộng, khoảng 8 khung hình mỗi giây.
+\textbf{Hiệu năng và độ trễ.} Hệ thống phải xử lý thời gian thực trên máy chủ không bắt buộc có GPU: tối thiểu 5 vòng phân tích mỗi giây cho mỗi thí sinh ở cấu hình hai camera, độ trễ từ lúc chụp khung hình đến khi phân tích xong dưới 500~ms, và cảnh báo được hiển thị cho giám thị trong vòng một giây sau khi thỏa điều kiện luật.
 
-\textbf{Độ tin cậy.} Khi mạng chập chờn, client tự kết nối lại và bỏ bớt khung hình thay vì tích lũy độ trễ. Mất một camera không làm dừng giám sát mà hệ thống tự chuyển sang dùng camera còn lại và ghi nhận sự kiện mất camera. Đáp án được lưu ngay sau mỗi lần chọn, nên tải lại trang không làm mất bài làm.
+\textbf{Băng thông và đồng bộ.} Thí sinh dùng Internet gia đình nên lưu lượng tải lên phải thấp: mỗi camera gửi ảnh JPEG chiều rộng tối đa 512 điểm ảnh ở 5 khung hình mỗi giây, ước tính khoảng 0,7--1~Mbps; âm thanh 64~kbps. Hai camera của cùng một thí sinh phải chụp tại cùng các mốc thời gian, độ lệch giữa hai khung được ghép nhỏ hơn nửa chu kỳ chụp (100~ms). Khi mạng nghẽn, hệ thống được phép giảm chất lượng ảnh rồi giảm tần số chụp, nhưng không được để độ trễ tích lũy hay để hai camera lệch pha.
 
-\textbf{Độ chính xác.} Hệ thống ưu tiên giảm báo động nhầm: mỗi cảnh báo phải dựa trên hành vi kéo dài đủ lâu hoặc được xác nhận từ hai góc. Mọi cảnh báo đều phải kèm ảnh và đoạn video để con người kiểm chứng.
+\textbf{Độ tin cậy.} Khi mạng chập chờn, client tự kết nối lại và bỏ bớt mốc chụp thay vì tích lũy độ trễ. Mất một camera không làm dừng giám sát mà hệ thống tự chuyển sang dùng camera còn lại và ghi nhận sự kiện mất camera; mất micro được ghi nhận thành sự kiện riêng. Đáp án được lưu ngay sau mỗi lần chọn, nên tải lại trang không làm mất bài làm. Thời gian bài thi bị tạm dừng do môi trường ồn được bù lại đầy đủ cho thí sinh.
 
-\textbf{Bảo mật và quyền riêng tư.} Mọi kết nối dùng HTTPS/WSS; API xác thực bằng JWT, phân quyền thí sinh và giám thị; điện thoại chỉ gửi được hình cho đúng lượt thi nhờ mã bí mật ngẫu nhiên trong QR. Hệ thống chạy hoàn toàn cục bộ, không gửi hình ảnh ra dịch vụ bên ngoài, và chỉ lưu bằng chứng quanh thời điểm sự kiện trừ khi giám thị bật chế độ ghi dữ liệu phục vụ đánh giá. Thí sinh chỉ nhận nhắc nhở chung chung, không thấy chi tiết luật.
+\textbf{Độ chính xác.} Hệ thống ưu tiên giảm báo động nhầm: mỗi cảnh báo phải dựa trên hành vi kéo dài đủ lâu hoặc được xác nhận từ hai góc. Việc đọc nhỏ câu hỏi ở mức âm lượng đã hiệu chỉnh không bị coi là vi phạm. Mọi cảnh báo đều phải kèm ảnh, đoạn video và (nếu có) đoạn âm thanh để con người kiểm chứng.
 
-\textbf{Tính dễ dùng và dễ triển khai.} Thí sinh không cần cài phần mềm; điện thoại chỉ cần trình duyệt. Hệ thống được đóng gói bằng Docker Compose và cũng chạy được trực tiếp bằng Python. Các ngưỡng của luật và tần suất mô hình được cấu hình qua biến môi trường hoặc một tệp luật duy nhất.
+\textbf{Bảo mật.} Mọi kết nối dùng HTTPS/WSS với chứng chỉ hợp lệ; API xác thực bằng JWT, phân quyền thí sinh và giám thị. Các API thuộc lượt thi chỉ chấp nhận yêu cầu từ SEB với đúng cấu hình của ca thi; kết nối WebSocket của camera chính dùng vé ngắn hạn chỉ cấp sau khi đã kiểm tra SEB. Điện thoại chỉ gửi được hình cho đúng lượt thi nhờ mã bí mật ngẫu nhiên trong QR. Máy chủ chỉ chấp nhận yêu cầu liên miền (CORS) từ đúng tên miền của giao diện, giới hạn số lần đăng nhập sai, không tạo tài khoản mẫu khi chạy production và không ghi mã xác thực vào nhật ký truy cập.
 
-Chương này đã xác định các dạng gian lận cần phát hiện, các tác nhân, chức năng và yêu cầu phi chức năng của hệ thống. Điểm then chốt rút ra là cần bổ sung góc nhìn bên hông bằng thiết bị sẵn có và chỉ cảnh báo khi có đủ bằng chứng theo thời gian hoặc theo góc nhìn. Chương tiếp theo trình bày nền tảng lý thuyết và công nghệ được lựa chọn để đáp ứng các yêu cầu này.
+\textbf{Quyền riêng tư.} Hình ảnh và giọng nói của thí sinh là dữ liệu cá nhân theo Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15~\cite{luatbvdlcn2025}. Thí sinh phải được thông báo rõ thu dữ liệu gì, để làm gì, lưu bao lâu, ai được xem và phải chủ động đồng ý trước khi bắt đầu thi. Hình ảnh, âm thanh không được gửi tới dịch vụ bên thứ ba; cơ sở dữ liệu và bằng chứng nằm trên máy chủ đặt tại Việt Nam; giao diện tĩnh đặt trên dịch vụ ngoài không chứa dữ liệu cá nhân. Hệ thống chỉ lưu bằng chứng quanh thời điểm sự kiện (trừ khi giám thị bật chế độ ghi dữ liệu phục vụ đánh giá) và tự xóa bằng chứng sau 30 ngày. Chỉ giám thị xem được bằng chứng; thí sinh chỉ nhận nhắc nhở chung chung, không thấy chi tiết luật.
+
+\textbf{Tính dễ dùng và dễ triển khai.} Trên máy tính, thí sinh chỉ cần cài SEB (miễn phí) và mở tệp cấu hình do giám thị gửi; điện thoại chỉ cần trình duyệt. Hệ thống được đóng gói bằng Docker Compose, có chế độ chạy production trên Internet và chế độ dự phòng trong mạng cục bộ. Các ngưỡng của luật và tần suất mô hình được cấu hình qua biến môi trường hoặc một tệp luật duy nhất.
+
+Chương này đã xác định các dạng gian lận cần phát hiện, quy chế của các hãng thi chứng chỉ tại nhà, các tác nhân, chức năng và yêu cầu phi chức năng của hệ thống. Điểm then chốt rút ra là cần bổ sung góc nhìn cạnh bàn bằng thiết bị sẵn có, bổ sung micro với quy định cho phép đọc nhỏ, chỉ cảnh báo khi có đủ bằng chứng theo thời gian hoặc theo góc nhìn, và giữ hai luồng camera đồng bộ trên đường truyền hạn chế. Chương tiếp theo trình bày nền tảng lý thuyết và công nghệ được lựa chọn để đáp ứng các yêu cầu này.
 
 \end{document}

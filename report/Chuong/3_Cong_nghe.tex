@@ -1,7 +1,7 @@
 \documentclass[../DoAn.tex]{subfiles}
 \begin{document}
 
-Chương 2 đã xác định các hành vi cần phát hiện và các yêu cầu về độ trễ, hiệu năng, quyền riêng tư. Chương này trình bày nền tảng lý thuyết và công nghệ dùng để đáp ứng các yêu cầu đó, theo hai nhóm: (i) các bài toán thị giác máy tính, đồng bộ thời gian, kết hợp đa nguồn và độ đo đánh giá; (ii) các công nghệ xây dựng ứng dụng web thời gian thực. Với mỗi lựa chọn, chương nêu các phương án thay thế và lý do lựa chọn.
+Chương 2 đã xác định các hành vi cần phát hiện và các yêu cầu về độ trễ, hiệu năng, quyền riêng tư. Chương này trình bày nền tảng lý thuyết và công nghệ dùng để đáp ứng các yêu cầu đó, theo hai nhóm: (i) các bài toán thị giác máy tính, xử lý âm thanh, đồng bộ thời gian, kết hợp đa nguồn và độ đo đánh giá; (ii) các công nghệ xây dựng ứng dụng web thời gian thực, trình duyệt khóa và hạ tầng triển khai. Với mỗi lựa chọn, chương nêu các phương án thay thế và lý do lựa chọn.
 
 \section{Phát hiện và xác thực khuôn mặt}
 \label{section:3.1}
@@ -23,13 +23,30 @@ Tư thế đầu được dùng để phát hiện thí sinh quay đầu hoặc 
 
 \textbf{MediaPipe Face Landmarker}~\cite{lugaresi2019mediapipe,kartynnik2019facemesh} ước lượng 478 điểm mốc ba chiều trên khuôn mặt và có thể xuất \emph{ma trận biến đổi khuôn mặt} $\mathbf{M}\in\mathbb{R}^{4\times4}$ đưa mô hình mặt chuẩn về vị trí của khuôn mặt trong ảnh. Từ ma trận quay $\mathbf{R}=\mathbf{M}_{1:3,1:3}$, các góc được tính theo
 \begin{equation}
-\text{pitch}=\operatorname{atan2}(R_{32},R_{33}),\quad
+\text{pitch}=-\operatorname{atan2}(R_{32},R_{33}),\quad
 \text{yaw}=\operatorname{atan2}\!\left(-R_{31},\sqrt{R_{11}^2+R_{21}^2}\right),\quad
-\text{roll}=\operatorname{atan2}(R_{21},R_{11}).
+\text{roll}=\operatorname{atan2}(R_{21},R_{11}),
 \end{equation}
-Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị tư thế trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này. Các điểm mốc ở vùng tai và miệng còn được dùng cho luật ``tay đưa lên tai/miệng''.
+với quy ước pitch dương khi thí sinh ngẩng lên và yaw dương khi mặt quay sang phải của ảnh. Dấu trừ ở công thức pitch xuất phát từ hệ tọa độ của mô hình mặt chuẩn (trục $z$ hướng về camera): thành phần $\operatorname{atan2}(R_{32},R_{33})$ dương khi mặt cúi xuống; phiên bản đầu của hệ thống bỏ sót dấu này (xem Mục~\ref{section:kiem_thu}). Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này. Các điểm mốc ở vùng tai và miệng còn được dùng cho luật ``tay đưa lên tai/miệng''.
 
-\textit{Phương án thay thế.} Cách cổ điển là giải bài toán Perspective-n-Point bằng \texttt{solvePnP} của OpenCV từ sáu điểm mốc 2D và một mô hình mặt 3D trung bình; cách này đơn giản nhưng nhạy với sai số điểm mốc. Các mô hình hồi quy góc trực tiếp như 6DRepNet chính xác nhưng cần GPU. Face Landmarker được chọn vì vừa cho góc ổn định, vừa cung cấp điểm mốc dùng lại cho luật cử chỉ tay, và chạy dưới 15~ms trên CPU.
+\textit{Phương án thay thế.} Cách cổ điển là giải bài toán Perspective-n-Point bằng \texttt{solvePnP} của OpenCV từ sáu điểm mốc 2D và một mô hình mặt 3D trung bình; cách này đơn giản nhưng nhạy với sai số điểm mốc. Các mô hình hồi quy góc trực tiếp như 6DRepNet chính xác nhưng cần GPU. Face Landmarker được chọn vì vừa cho góc ổn định, vừa cung cấp điểm mốc và hệ số biểu cảm dùng lại cho hướng nhìn, cử động miệng và luật cử chỉ tay; khi bật đầu ra hệ số biểu cảm, thời gian chạy đo được khoảng 7~ms mỗi ảnh trên CPU.
+
+\subsection{Hướng nhìn của mắt và cử động miệng}
+\label{subsection:3.2.gaze}
+Tư thế đầu không đủ để biết thí sinh nhìn vào đâu: một người có thể giữ đầu thẳng nhưng liếc mắt xuống điện thoại trên đùi. Face Landmarker cung cấp hai nguồn thông tin về mắt trong cùng một lần suy luận~\cite{mpfacelandmarker}, nên hệ thống không cần thêm mô hình riêng cho hướng nhìn:
+\begin{itemize}
+    \item \emph{Hệ số biểu cảm} (blendshapes): 52 hệ số trong $[0,1]$ theo quy ước của ARKit, trong đó các hệ số \texttt{eyeLookIn}, \texttt{eyeLookOut}, \texttt{eyeLookUp}, \texttt{eyeLookDown} của từng mắt mô tả mức độ liếc theo bốn hướng, \texttt{eyeBlink} mô tả mức nhắm mắt và \texttt{jawOpen} mô tả độ mở hàm.
+    \item \emph{Điểm mốc mống mắt}: lưới 478 điểm có thêm tâm mống mắt của hai mắt. Vị trí tương đối của tâm mống mắt so với hai khóe mắt (theo phương ngang) và hai mí mắt (theo phương dọc), tính trong hệ trục gắn với mắt nên không đổi khi nghiêng đầu, cho biết hướng liếc.
+\end{itemize}
+Hệ thống chuẩn hóa mỗi nguồn về hai thành phần $g_x, g_y\in[-1,1]$ (dương khi nhìn sang phải ảnh và nhìn lên, cùng quy ước với yaw và pitch) rồi lấy trung bình có trọng số bằng nhau khi có cả hai nguồn. Hướng nhìn tổng hợp được biểu diễn bằng hai góc ``hiệu dụng''
+\begin{equation}
+\text{yaw}_{\text{eff}} = \text{yaw} + 25^\circ\cdot g_x,\qquad
+\text{pitch}_{\text{eff}} = \text{pitch} + 20^\circ\cdot g_y,
+\label{eq:gaze_eff}
+\end{equation}
+trong đó các hệ số $25^\circ$ và $20^\circ$ xấp xỉ góc quay của nhãn cầu khi liếc gần hết cỡ. Cách cộng tuyến tính này đơn giản nhưng đủ để một cái liếc mắt mạnh có tác dụng tương đương một lần quay đầu nhẹ, và để trường hợp đầu cúi kèm mắt nhìn xuống (nhìn đùi) cho độ lệch lớn hơn hẳn trường hợp chỉ cúi đầu nhẹ nhìn bàn phím. Hệ số \texttt{jawOpen} được lưu theo thời gian trong cửa sổ 1~s; nếu biên độ dao động trong cửa sổ đạt từ 0,10 trở lên (cần ít nhất 3 mẫu) thì coi là thí sinh đang \emph{mấp máy miệng}. Đặc trưng này được dùng cho luật kết hợp âm thanh--hình ảnh ở Mục~\ref{section:5.am_thanh}.
+
+\textit{Phương án thay thế.} Các mô hình ước lượng hướng nhìn chuyên dụng như L2CS-Net cho góc nhìn chính xác hơn nhưng là một mạng riêng cần chạy thêm trên mỗi khung; các bộ theo dõi mắt hồng ngoại cần thiết bị chuyên dụng. Vì hệ thống chỉ cần phân biệt ``nhìn màn hình'' với ``nhìn ra ngoài'' chứ không cần điểm nhìn chính xác trên màn hình, việc tận dụng đầu ra sẵn có của Face Landmarker là đủ và không tăng chi phí tính toán.
 
 \section{Nhận diện điểm mốc bàn tay}
 \label{section:3.3}
@@ -43,13 +60,31 @@ Họ mô hình YOLO~\cite{redmon2016yolo} giải bài toán phát hiện vật t
 
 \textit{Phương án thay thế.} SSD-MobileNet nhẹ nhưng kém chính xác với vật nhỏ như điện thoại; Faster R-CNN và RT-DETR chính xác hơn nhưng chậm trên CPU. YOLO11n được chọn vì cân bằng tốt giữa tốc độ và độ chính xác, có công cụ huấn luyện lại thuận tiện. Do đây là mô hình nặng nhất trong pipeline, hệ thống chỉ chạy YOLO một lần sau mỗi ba vòng xử lý (Mục~\ref{section:5.3}).
 
+\section{Xử lý âm thanh}
+\label{section:3.am_thanh}
+\textbf{Mã hóa G.711 $\mu$-law.} Tiếng nói có năng lượng chủ yếu dưới 4~kHz, nên tần số lấy mẫu 8~kHz đủ cho mục đích đo độ to và phát hiện giọng nói. Chuẩn G.711 của ITU-T~\cite{g711} mã hóa mỗi mẫu điều chế xung mã (PCM) 16 bit thành 8 bit theo đường cong nén logarit $\mu$-law
+\begin{equation}
+F(x) = \operatorname{sgn}(x)\,\frac{\ln(1+\mu|x|)}{\ln(1+\mu)},\qquad \mu = 255,\ |x|\le 1,
+\end{equation}
+nhờ đó tín hiệu nhỏ được lượng tử hóa mịn hơn tín hiệu lớn. Với 8000 mẫu mỗi giây, mỗi mẫu 8 bit, tốc độ bit là 64~kbps. G.711 được chọn vì việc mã hóa và giải mã chỉ là tra bảng, thực hiện được bằng vài dòng mã ở cả trình duyệt và máy chủ, không cần thư viện; độ trễ bằng không và mỗi gói giải mã độc lập. Các bộ mã hóa nén mạnh như Opus cho chất lượng tốt hơn ở tốc độ bit thấp hơn nhiều, nhưng cần thư viện giải mã ở máy chủ và đóng gói theo khung riêng, phức tạp hơn khi cần căn từng gói theo lưới thời gian của camera; với lưu lượng 64~kbps, nhỏ hơn một bậc so với luồng ảnh, lợi ích của việc nén thêm không đáng kể.
+
+\textbf{Độ to theo dBFS.} Độ to của mỗi đoạn tín hiệu được đo bằng giá trị hiệu dụng (RMS) quy về thang decibel so với mức toàn thang (dBFS):
+\begin{equation}
+L = 20\log_{10}\sqrt{\frac{1}{N}\sum_{n=1}^{N} x_n^2}\quad\text{(dBFS)},\qquad x_n\in[-1,1],
+\end{equation}
+trong đó 0~dBFS là mức lớn nhất số hóa được. Vì độ nhạy micro và khoảng cách tới miệng khác nhau giữa các thí sinh, các ngưỡng âm thanh của hệ thống được đặt \emph{tương đối} theo mức ồn nền và mức đọc nhỏ đo được của từng người, thay vì một ngưỡng tuyệt đối chung.
+
+\textbf{Phát hiện giọng nói (VAD).} Bộ phát hiện giọng nói của dự án WebRTC, dùng qua thư viện \texttt{py-webrtcvad}~\cite{webrtcvad}, phân loại từng khung 10, 20 hoặc 30~ms là có hay không có tiếng nói dựa trên mô hình hỗn hợp Gauss của năng lượng trên các dải tần, với bốn mức ``khắt khe'' từ 0 đến 3. Bộ này rất nhẹ, chạy trên CPU và không cần mô hình tải về. Hạn chế là nó có thể nhầm một số âm thanh có phổ gần giọng nói như nhạc hoặc tiếng quạt ở mức vừa với tiếng nói. Các bộ VAD dựa trên mạng nơ-ron như Silero VAD chính xác hơn nhưng nặng hơn nhiều lần và cần thêm thư viện suy luận; đồ án chọn WebRTC VAD và giảm nhầm lẫn bằng cách kết hợp với ngưỡng mức ồn nền và với hình ảnh cử động miệng (Mục~\ref{section:5.am_thanh}).
+
 \section{Đồng bộ thời gian giữa các thiết bị}
 \label{section:3.5}
 Webcam và điện thoại là hai thiết bị có đồng hồ độc lập và độ trễ mạng khác nhau, nên thời điểm máy chủ nhận được khung hình không phản ánh đúng thời điểm chụp. Giao thức NTP~\cite{mills1991ntp} ước lượng độ lệch đồng hồ $\theta$ giữa client và máy chủ từ bốn mốc thời gian của một lượt hỏi--đáp. Khi máy chủ trả lời ngay, có thể rút gọn thành ba mốc: client gửi tại $t_0$, máy chủ ghi $t_s$, client nhận tại $t_1$; khi đó
 \begin{equation}
 \theta = t_s - \frac{t_0 + t_1}{2}, \qquad \delta = t_1 - t_0,
 \end{equation}
-với giả thiết độ trễ hai chiều bằng nhau; sai số của $\theta$ bị chặn bởi $\delta/2$. Vì vậy các mẫu có thời gian khứ hồi $\delta$ nhỏ đáng tin cậy hơn. Sau khi biết $\theta$, client gắn cho mỗi khung hình nhãn thời gian $t_{\text{chụp}}+\theta$ theo đồng hồ máy chủ, và máy chủ ghép các khung hình của hai camera theo nhãn này. Chi tiết cơ chế được trình bày ở Mục~\ref{section:5.1}.
+với giả thiết độ trễ hai chiều bằng nhau; sai số của $\theta$ bị chặn bởi $\delta/2$. Vì vậy các mẫu có thời gian khứ hồi $\delta$ nhỏ đáng tin cậy hơn. Sau khi biết $\theta$, client gắn cho mỗi khung hình nhãn thời gian $t_{\text{chụp}}+\theta$ theo đồng hồ máy chủ, và máy chủ ghép các khung hình của hai camera theo nhãn này.
+
+Gắn nhãn đúng mới chỉ giải quyết một nửa bài toán: nếu mỗi camera tự chụp theo nhịp riêng, hai khung ``gần nhau nhất'' vẫn có thể cách nhau tới nửa chu kỳ chụp. Khi đã có đồng hồ chung, có thể đi xa hơn bằng cách cho mọi thiết bị chụp tại cùng các mốc $k\cdot P$ của một \emph{lưới thời gian} theo đồng hồ máy chủ, tương tự cách các hệ thống đa camera dùng tín hiệu kích chụp chung; khi đó độ lệch giữa hai khung cùng mốc chỉ còn sai số ước lượng $\theta$ và độ trễ chụp của thiết bị. Chi tiết cơ chế được trình bày ở Mục~\ref{section:5.1}.
 
 \section{Kết hợp thông tin đa nguồn}
 \label{section:3.6}
@@ -68,9 +103,22 @@ Do hành vi gian lận hiếm trong một buổi thi thực tế, đồ án dùn
 \section{Công nghệ xây dựng ứng dụng}
 \label{section:3.8}
 \subsection{Thu hình ảnh trên trình duyệt và truyền thời gian thực}
-API \texttt{getUserMedia} của chuẩn Media Capture and Streams~\cite{w3cmediacapture} cho phép trang web truy cập camera sau khi người dùng cấp quyền, với điều kiện trang chạy trong \emph{ngữ cảnh an toàn} (HTTPS hoặc \texttt{localhost}). Điều này cho phép điện thoại trở thành camera phụ chỉ bằng trình duyệt, nhưng cũng buộc máy chủ phải phục vụ qua HTTPS trong mạng cục bộ.
+API \texttt{getUserMedia} của chuẩn Media Capture and Streams~\cite{w3cmediacapture} cho phép trang web truy cập camera và micro sau khi người dùng cấp quyền, với điều kiện trang chạy trong \emph{ngữ cảnh an toàn} (HTTPS hoặc \texttt{localhost}). Điều này cho phép điện thoại trở thành camera phụ chỉ bằng trình duyệt, nhưng cũng buộc máy chủ phải phục vụ qua HTTPS với chứng chỉ mà điện thoại tin cậy.
 
-Để truyền khung hình, đồ án so sánh ba phương án. HTTP polling đơn giản nhưng tốn chi phí thiết lập kết nối cho từng ảnh. WebRTC truyền video nén liên khung với độ trễ thấp nhất, nhưng máy chủ phải giải mã luồng video, khó gắn nhãn thời gian cho từng khung và cần thêm hạ tầng báo hiệu. WebSocket~\cite{rfc6455} cung cấp kênh hai chiều, bền vững trên một kết nối TCP, cho phép gửi từng ảnh JPEG kèm phần đầu nhị phân chứa số thứ tự và nhãn thời gian, đồng thời dùng chung kênh cho thông điệp đồng bộ đồng hồ và cảnh báo. WebSocket được chọn vì kiểm soát được từng khung hình và đơn giản khi triển khai cục bộ; đổi lại băng thông lớn hơn WebRTC, được bù bằng việc giới hạn độ phân giải 640 điểm ảnh và khoảng 8 khung hình mỗi giây.
+Để truyền khung hình, đồ án so sánh ba phương án. HTTP polling đơn giản nhưng tốn chi phí thiết lập kết nối cho từng ảnh. WebRTC truyền video nén liên khung với độ trễ thấp nhất và băng thông nhỏ nhất, nhưng máy chủ phải giải mã luồng video, khó kiểm soát thời điểm chụp và gắn nhãn thời gian cho từng khung, và cần thêm hạ tầng báo hiệu, máy chủ chuyển tiếp khi đi qua NAT. WebSocket~\cite{rfc6455} cung cấp kênh hai chiều, bền vững trên một kết nối TCP, cho phép gửi từng ảnh JPEG kèm phần đầu nhị phân chứa số thứ tự và nhãn thời gian, đồng thời dùng chung kênh cho âm thanh, thông điệp đồng bộ đồng hồ và cảnh báo. WebSocket được chọn vì kiểm soát được thời điểm chụp của từng khung hình, điều kiện cần cho việc chụp theo lưới thời gian chung giữa hai camera; đổi lại băng thông lớn hơn WebRTC, được bù bằng việc giới hạn ảnh ở chiều rộng tối đa 512 điểm ảnh, 5 khung hình mỗi giây và hạ chất lượng tự động khi mạng nghẽn.
+
+\subsection{Thu âm thanh trên trình duyệt: Web Audio API và AudioWorklet}
+Web Audio API~\cite{webaudio} cho phép xử lý luồng âm thanh từ micro ngay trong trình duyệt dưới dạng một đồ thị các nút xử lý. Thành phần \texttt{AudioWorklet} chạy mã JavaScript tùy biến trên luồng xử lý âm thanh riêng, nhận từng khối mẫu (thường 128 mẫu) ở tần số gốc của thiết bị (44,1 hoặc 48~kHz) mà không bị ảnh hưởng bởi luồng giao diện. Hệ thống dùng AudioWorklet để lọc thông thấp, hạ mẫu về 8~kHz một kênh và chuyển các mẫu về luồng chính, nơi chúng được mã hóa $\mu$-law và cắt thành gói theo lưới thời gian. Khi xin quyền micro, hệ thống tắt các bộ xử lý mặc định của trình duyệt (khử tiếng vọng, khử ồn, tự điều chỉnh độ lợi) để độ to đo được phản ánh trung thực môi trường. Phương án cũ \texttt{ScriptProcessorNode} chạy trên luồng chính, dễ bị gián đoạn khi giao diện bận và đã bị đánh dấu lỗi thời; phương án ghi âm bằng \texttt{MediaRecorder} chỉ cho ra tệp nén theo đoạn, khó căn thời gian từng mẫu.
+
+\subsection{Trình duyệt khóa Safe Exam Browser}
+Safe Exam Browser (SEB)~\cite{seb} là trình duyệt mã nguồn mở do ETH Zürich phát triển, chạy trên Windows, macOS và iOS. Khi chạy, SEB chiếm toàn màn hình, chặn chuyển ứng dụng, chặn các tổ hợp phím hệ thống và chỉ cho phép truy cập các địa chỉ nằm trong bộ lọc URL. Cấu hình của một kỳ thi được đóng gói trong tệp \texttt{.seb} (danh sách thuộc tính dạng XML); mở tệp này sẽ khởi động SEB với cấu hình tương ứng. Để máy chủ kiểm chứng được yêu cầu thực sự đến từ SEB với đúng cấu hình, SEB gắn vào mọi yêu cầu HTTP header \texttt{X-SafeExamBrowser-ConfigKeyHash}, có giá trị là SHA-256 của chuỗi ghép URL yêu cầu và \emph{Config Key}; Config Key lại là SHA-256 của nội dung cấu hình sau khi chuẩn hóa theo đặc tả của SEB~\cite{sebconfigkey}. Vì băm kèm URL, giá trị header thay đổi theo từng trang, gây khó cho việc sao chép một header hợp lệ sang yêu cầu khác. SEB không có bản Android, nên không áp dụng được cho điện thoại camera phụ.
+
+Các phương án thay thế gồm trình duyệt khóa thương mại (như các phần mềm khóa máy riêng của các hãng thi chứng chỉ) vốn đóng và gắn với nền tảng của hãng; tiện ích mở rộng trình duyệt chỉ giám sát được trong phạm vi trình duyệt và dễ bị vô hiệu hóa; hoặc chỉ dựa vào sự kiện rời tab, toàn màn hình của trình duyệt thường, vốn chỉ phát hiện chứ không ngăn được. SEB được chọn vì miễn phí, mã nguồn mở, phổ biến trong giáo dục (tích hợp sẵn với Moodle) và có cơ chế Config Key được đặc tả công khai để máy chủ tự kiểm chứng.
+
+\subsection{Hạ tầng triển khai: Vercel, AWS Local Zone, Caddy và Let's Encrypt}
+Thí sinh thi tại nhà nên hệ thống phải truy cập được từ Internet với chứng chỉ HTTPS hợp lệ. Giao diện React sau khi biên dịch chỉ là các tệp tĩnh, được đặt trên Vercel~\cite{vercel}, dịch vụ lưu trữ trang tĩnh có mạng phân phối nội dung (CDN) và cấp sẵn tên miền con \texttt{vercel.app} kèm HTTPS. Tuy nhiên Vercel chạy mã phía máy chủ theo mô hình serverless, không giữ được kết nối WebSocket lâu dài và không phù hợp cho suy luận thị giác máy tính liên tục, nên máy chủ được đặt trên máy ảo EC2 của AWS. AWS Local Zones~\cite{awslocalzones} là các vùng hạ tầng mở rộng của một Region đặt gần người dùng cuối; Local Zone Hà Nội cho độ trễ thấp với thí sinh trong nước và giữ dữ liệu tại Việt Nam.
+
+Trên máy ảo, Caddy~\cite{caddy} đóng vai trò reverse proxy: nhận kết nối HTTPS và WebSocket ở cổng 443 rồi chuyển tiếp tới tiến trình FastAPI trong mạng Docker nội bộ. Caddy tự xin và tự gia hạn chứng chỉ từ Let's Encrypt theo giao thức ACME~\cite{rfc8555}. Vì Let's Encrypt chỉ cấp chứng chỉ cho tên miền, máy chủ dùng dịch vụ \texttt{sslip.io}, vốn phân giải tên dạng \texttt{1-2-3-4.sslip.io} về địa chỉ IP \texttt{1.2.3.4}, để có tên miền miễn phí trỏ về địa chỉ IP tĩnh (EIP) của máy ảo. So với Nginx kết hợp Certbot, Caddy cần ít cấu hình hơn (vài dòng) và tự xử lý nâng cấp WebSocket.
 
 \subsection{Máy chủ: FastAPI}
 FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ sẵn WebSocket, kiểm tra dữ liệu bằng Pydantic và tự sinh tài liệu API. Vì toàn bộ mô hình thị giác máy tính có thư viện Python (OpenCV, MediaPipe, Ultralytics), dùng Python cho máy chủ giúp tránh phải tách dịch vụ suy luận riêng. Phần mạng chạy trên vòng lặp sự kiện \texttt{asyncio}, còn phần suy luận chạy trên các luồng nền; các thư viện suy luận giải phóng khóa GIL khi tính toán nên các luồng chạy song song được. Các phương án thay thế gồm Flask (không có hỗ trợ bất đồng bộ và WebSocket sẵn), Django Channels (nặng, nhiều thành phần không cần thiết), hoặc Node.js (phải gọi sang tiến trình Python để suy luận).
@@ -79,7 +127,7 @@ FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ s
 React~\cite{react} được dùng để xây dựng ứng dụng web một trang cho cả thí sinh, điện thoại và giám thị. Mô hình thành phần và hook giúp tái sử dụng các khối như khung video, trình phát bằng chứng và kết nối WebSocket. Vite được dùng làm công cụ đóng gói. Vue hoặc Svelte cũng đáp ứng được yêu cầu; React được chọn vì hệ sinh thái lớn và sinh viên đã quen thuộc.
 
 \subsection{Lưu trữ và đóng gói}
-SQLite~\cite{sqlite} là CSDL quan hệ nhúng, lưu trong một tệp, không cần dịch vụ riêng, phù hợp với mục tiêu chạy trên một máy cá nhân; chế độ ghi WAL cho phép đọc và ghi đồng thời từ nhiều luồng. Truy cập CSDL qua SQLAlchemy nên có thể chuyển sang PostgreSQL khi mở rộng. Ảnh và đoạn video bằng chứng lưu trên hệ thống tệp, CSDL chỉ lưu đường dẫn. Docker Compose~\cite{docker} đóng gói máy chủ, giao diện đã biên dịch và các mô hình thành một dịch vụ khởi chạy bằng một lệnh.
+SQLite~\cite{sqlite} là CSDL quan hệ nhúng, lưu trong một tệp, không cần dịch vụ riêng, phù hợp với mục tiêu chạy trên một máy cá nhân; chế độ ghi WAL cho phép đọc và ghi đồng thời từ nhiều luồng. Truy cập CSDL qua SQLAlchemy nên có thể chuyển sang PostgreSQL khi mở rộng. Ảnh, đoạn video và đoạn âm thanh bằng chứng lưu trên hệ thống tệp, CSDL chỉ lưu đường dẫn. Docker Compose~\cite{docker} đóng gói máy chủ cùng các mô hình thành một dịch vụ; ở chế độ production, tệp cấu hình riêng thêm dịch vụ Caddy, còn ở chế độ mạng cục bộ máy chủ phục vụ luôn giao diện đã biên dịch. Mỗi chế độ khởi chạy bằng một lệnh.
 
 \section{Tổng hợp lựa chọn công nghệ}
 Bảng~\ref{tab:tong_hop_cong_nghe} tổng hợp mối liên hệ giữa yêu cầu ở Chương~2 và công nghệ được chọn.
@@ -93,20 +141,24 @@ Bảng~\ref{tab:tong_hop_cong_nghe} tổng hợp mối liên hệ giữa yêu c�
 Vắng mặt, người thứ hai & YuNet, YOLO11n (person) & Haar cascade, MTCNN, RetinaFace \\ \hline
 Chống thi hộ & SFace (cosine) & FaceNet, ArcFace ResNet-100 \\ \hline
 Quay đầu, nhìn ra ngoài & Face Landmarker + ma trận quay & solvePnP, 6DRepNet \\ \hline
+Hướng nhìn, cử động miệng & Blendshapes + mống mắt của Face Landmarker & L2CS-Net, thiết bị theo dõi mắt \\ \hline
 Cử chỉ tay & Hand Landmarker & OpenPose, MediaPipe Holistic \\ \hline
 Điện thoại, sách & YOLO11n (COCO), có thể fine-tune & SSD-MobileNet, Faster R-CNN, RT-DETR \\ \hline
-Đồng bộ đa camera & Ping/pong kiểu NTP + nhãn thời gian & Dùng thời điểm nhận, WebRTC RTP timestamp \\ \hline
+Đồng bộ đa camera & Ping/pong kiểu NTP + lưới thời gian chụp chung & Dùng thời điểm nhận, WebRTC RTP timestamp \\ \hline
 Giảm báo động nhầm & Kết hợp mức quyết định + máy trạng thái & Kết hợp mức đặc trưng (cần nhiều dữ liệu) \\ \hline
-Camera trên trình duyệt & getUserMedia + HTTPS & Ứng dụng di động riêng \\ \hline
-Truyền khung hình & WebSocket + JPEG & WebRTC, HTTP polling \\ \hline
+Camera, micro trên trình duyệt & getUserMedia + HTTPS, AudioWorklet & Ứng dụng di động riêng, MediaRecorder \\ \hline
+Truyền khung hình, âm thanh & WebSocket + JPEG, G.711 $\mu$-law & WebRTC, HTTP polling, Opus \\ \hline
+Phát hiện giọng nói & WebRTC VAD & Silero VAD \\ \hline
+Khóa máy thi & Safe Exam Browser + Config Key & Phần mềm khóa thương mại, tiện ích trình duyệt \\ \hline
 Máy chủ & FastAPI (Python) & Flask, Django Channels, Node.js \\ \hline
 Giao diện & React + Vite & Vue, Svelte \\ \hline
 Lưu trữ, đóng gói & SQLite, Docker Compose & PostgreSQL \\ \hline
+Triển khai & Vercel (giao diện) + EC2 Local Zone Hà Nội, Caddy, Let's Encrypt & Toàn bộ trên Vercel, Render, VPS trong nước, Nginx + Certbot \\ \hline
 \end{tabular}
 \caption{Tổng hợp lựa chọn công nghệ}
 \label{tab:tong_hop_cong_nghe}
 \end{table}
 
-Chương này đã trình bày các mô hình thị giác máy tính gọn nhẹ cho từng bài toán con, cơ sở của việc đồng bộ đồng hồ và kết hợp đa nguồn ở mức quyết định, các độ đo đánh giá, và các công nghệ web cho phép biến điện thoại thành camera phụ. Chương tiếp theo trình bày cách các thành phần này được ghép thành kiến trúc hệ thống hoàn chỉnh, cùng với kết quả xây dựng, kiểm thử và đánh giá.
+Chương này đã trình bày các mô hình thị giác máy tính gọn nhẹ cho từng bài toán con, các kỹ thuật xử lý âm thanh nhẹ, cơ sở của việc đồng bộ đồng hồ, lưới thời gian chụp và kết hợp đa nguồn ở mức quyết định, các độ đo đánh giá, các công nghệ web cho phép biến điện thoại thành camera phụ, trình duyệt khóa SEB và hạ tầng triển khai công khai. Chương tiếp theo trình bày cách các thành phần này được ghép thành kiến trúc hệ thống hoàn chỉnh, cùng với kết quả xây dựng, kiểm thử và đánh giá.
 
 \end{document}

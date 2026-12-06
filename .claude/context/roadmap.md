@@ -59,7 +59,7 @@ Production: `run.py` chạy HTTP, không sinh cert; lifespan chỉ tạo 1 tài 
 | 5 | `docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/deploy.sh`, `.env.example`, Dockerfile CMD | deployer | hợp đồng env | [x] YAML parse + bash -n OK; chưa build image (máy không có Docker) |
 | 6 | Frontend: `VITE_API_BASE`, lưới chụp + thích ứng, màn hình đồng ý, xử lý `SEB_REQUIRED`, tải `.seb`/nhập Config Key, hiện kbps/lệch đồng bộ, `vercel.json` | frontend | 1–4 | [x] npm run build; build VITE_API_BASE + grep dist; lưới 2 camera giả lập 59/59 khung cùng mốc, giả lập nghẽn hạ bậc đúng. Chưa thử SEB thật/Safari iOS |
 | 7 | Kiểm chứng end-to-end (dev, SEB tắt; và SEB bật bằng header giả lập) | e2e-verifier | 1–6 | [ ] |
-| 8 | Cập nhật báo cáo: kiến trúc triển khai, SEB, lưới đồng bộ, băng thông | report-writer | 7 | [ ] |
+| 8 | Cập nhật báo cáo: kiến trúc triển khai, SEB, lưới đồng bộ, băng thông | report-writer | 7 | [x] report-writer cập nhật Ch1–6, phụ lục; texcheck OK, 36 TODO chờ dữ liệu thật |
 
 ### Người dùng tự làm
 - Tạo hạ tầng AWS + project Vercel theo `deployment.md`; cài SEB (Windows/macOS) để thử file `.seb` thật.
@@ -87,7 +87,7 @@ Quyết định người dùng: CV tập trung **đầu, mắt (hướng nhìn),
 | 9 | Hướng nhìn mắt, LOOK_DOWN/LOOK_AWAY đầu+mắt, đặc trưng miệng | cv-pipeline | — | [x] 50 test pass; đo Face Landmarker có blendshapes ~7 ms; sửa lỗi dấu pitch có sẵn. Ngưỡng chưa hiệu chỉnh trên dữ liệu thật |
 | 10 | Âm thanh phía server: gói AUD1, phân tích, luật âm thanh, tạm dừng/tiếp tục, clip WAV, `.seb` bật mic, simulate_client gửi âm thanh từ file | backend-api | 9 | [x] 72 test pass; E2E --audio-synth: dừng/tiếp tục, WAV, bù thời gian. Ngưỡng chưa thử mic thật |
 | 11 | Frontend: thu mic + μ-law theo lưới, hiệu chỉnh âm thanh, lớp phủ tạm dừng, nghe clip, nhãn sự kiện mới, đồng ý có micro | frontend | 6, 10 | [x] npm run build; μ-law khớp 65536/65536 giá trị; gói AUD1 đúng lưới; backend nhận audio.receiving=true. Chưa thử mic thật/SEB, nhánh tạm dừng chưa E2E |
-| 12 | Kiểm chứng E2E + cập nhật báo cáo | e2e-verifier, report-writer | 9–11 | [~] E2E backend PASS (dev + production cục bộ, SEB giả lập header); UI chưa xem bằng trình duyệt; báo cáo chưa cập nhật |
+| 12 | Kiểm chứng E2E + cập nhật báo cáo | e2e-verifier, report-writer | 9–11 | [~] E2E backend PASS (dev + production cục bộ, SEB giả lập header); UI chưa xem bằng trình duyệt; báo cáo đã cập nhật (nhánh report/home-exam-update) |
 
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).
