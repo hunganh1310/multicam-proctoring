@@ -20,7 +20,7 @@ Webcam (trình duyệt PC)  ─┐  WS /ws/cam/{attempt}/main   (JPEG + header 2
      mỗi Rule.evidence → {cam: True/False/None} → level 2/1/0.5 → thời gian tích lũy ≥ t_multi/t_single/t_contested
      → Alert (bắt đầu) / alert_end; sự kiện tức thời: IDENTITY_MISMATCH, TAB_SWITCH, FULLSCREEN_EXIT, CAMERA_LOST
                           ▼
-  ProctorService: lưu Event (SQLite) · EvidenceRecorder (ảnh ghép + clip [−5 s, +3 s] 5 fps) · broadcast WS /ws/proctor
+  ProctorService: lưu Event (SQLite khi dev/test, PostgreSQL trong docker-compose.yml qua PROCTOR_DATABASE_URL) · EvidenceRecorder (ảnh ghép + clip [−5 s, +3 s] 5 fps) · broadcast WS /ws/proctor
 ```
 
 ## Module

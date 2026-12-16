@@ -272,3 +272,49 @@ def test_seb_file_enables_microphone(client):
     hp = login(client, "t_proctor")
     cfg = plistlib.loads(client.get(f"/api/exams/{exam_id()}/seb", headers=hp).content)
     assert cfg["browserMediaCaptureMicrophone"] is True and cfg["browserMediaCaptureCamera"] is True
+
+
+# ---------------------------------------------------------------- đăng ký / đèn tín hiệu
+def test_register_candidate_only(client):
+    body = {"username": "sv_moi", "password": "matkhau1", "full_name": "Sinh Viên Mới"}
+    r = client.post("/api/auth/register", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["role"] == "candidate" and r.json()["token"]
+    # trường role (nếu client cố gửi) bị bỏ qua -> vẫn là thí sinh
+    assert client.post("/api/auth/register", json={**body, "username": "sv_moi2", "role": "proctor"}).json()["user"]["role"] == "candidate"
+    assert client.post("/api/auth/register", json=body).status_code == 409             # trùng tên
+    assert client.post("/api/auth/register", json={**body, "username": "AB"}).status_code == 422  # tên không hợp lệ
+    assert client.post("/api/auth/register", json={**body, "username": "sv_x", "password": "123"}).status_code == 422
+    # đăng ký xong đăng nhập được, nhưng không gọi được API giám thị
+    h = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'username': 'sv_moi', 'password': 'matkhau1'}).json()['token']}"}
+    assert client.get("/api/exams", headers=h).status_code == 403
+    assert client.get("/api/system/info").json()["allow_register"] is True
+
+
+def test_register_disabled(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "allow_register", False)
+    r = client.post("/api/auth/register", json={"username": "sv_tat", "password": "matkhau1", "full_name": "X"})
+    assert r.status_code == 403
+
+
+def test_alert_level_from_open_events(client):
+    from app.routers.common import alert_level
+    a = Attempt(exam_id=1, user_id=1)
+    a.events = []
+    assert alert_level(a) == "green"
+    a.events = [Event(type="BOOK", severity="medium", status="open", start_ts=0, alert_ts=0)]
+    assert alert_level(a) == "yellow"
+    a.events.append(Event(type="PHONE", severity="high", status="open", start_ts=0, alert_ts=0))
+    assert alert_level(a) == "red"
+    a.events[1].status = "dismissed"  # đã duyệt thì không tính
+    assert alert_level(a) == "yellow"
+
+
+def test_audio_profile_noise_only(client):
+    h = login(client, "t_cand")
+    aid = _cand_attempt(client, h)
+    r = client.post(f"/api/attempts/{aid}/audio-profile", json={"noise_db": -55}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["noise_db"] == -55 and r.json()["speech_db"] == -30  # mức giọng mặc định
+    with SessionLocal() as db:
+        assert db.get(Attempt, aid).audio_profile["raw"]["speech_db"] is None

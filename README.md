@@ -3,7 +3,7 @@
 **Hệ thống thi trực tuyến giám sát thí sinh bằng nhiều camera, ứng dụng thị giác máy tính để phát
 hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đại học Bách khoa Hà Nội.
 
-- Thí sinh: đăng nhập → xác thực khuôn mặt → kết nối webcam + điện thoại (quét QR) → làm bài trắc nghiệm có hẹn giờ.
+- Thí sinh: đăng nhập → kết nối webcam + điện thoại (quét QR) → làm bài trắc nghiệm có hẹn giờ.
 - Giám thị: tạo ca thi/câu hỏi/thí sinh, xem trực tiếp 2 camera của mọi thí sinh, nhận cảnh báo thời gian thực,
   xem ảnh/clip bằng chứng, xác nhận hoặc bác bỏ.
 - Pipeline CV: YuNet + SFace (phát hiện/xác thực mặt), MediaPipe Face Landmarker (tư thế đầu),
@@ -31,6 +31,10 @@ hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đ
 | `backend/scripts` | tải mô hình, sinh chứng chỉ, thí sinh giả lập, fine-tune YOLO |
 | `frontend/` | React + Vite (thí sinh, điện thoại, giám thị) |
 | `report/` | quyển đồ án LaTeX (mẫu SOICT) |
+
+> Hướng dẫn đầy đủ từng bước (chạy local, demo LAN, triển khai production EC2 + Vercel, xử lý sự cố):
+> [HUONG_DAN.md](HUONG_DAN.md).
+> Chạy nhanh để demo (Docker + PostgreSQL + Cloudflare Tunnel): [DEMO.md](DEMO.md).
 
 ## Chạy trên máy cá nhân (Windows)
 

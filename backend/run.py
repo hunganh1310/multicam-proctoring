@@ -38,8 +38,9 @@ if __name__ == "__main__":
         uvicorn.run("app.main:app", host="127.0.0.1", port=port, ws_max_size=WS_MAX)
         sys.exit(0)
     cert, key = ROOT / "certs" / "cert.pem", ROOT / "certs" / "key.pem"
-    if not cert.exists():
-        subprocess.check_call([sys.executable, str(ROOT / "scripts" / "gen_cert.py")])
-    print(f"\n  Mở trên máy tính:  https://localhost:{s.port}\n  Địa chỉ cho điện thoại (QR): {public_base_url()}\n")
+    # Tạo CA nội bộ lần đầu; ký lại chứng chỉ server khi IP LAN đổi (CA giữ nguyên -> điện thoại không phải cài lại)
+    subprocess.check_call([sys.executable, str(ROOT / "scripts" / "gen_cert.py"), "--if-needed"])
+    print(f"\n  Mở trên máy tính:  https://localhost:{s.port}\n  Địa chỉ cho điện thoại (QR): {public_base_url()}"
+          f"\n  Cài CA lên điện thoại (một lần): {public_base_url()}/api/system/ca.cer\n")
     uvicorn.run("app.main:app", host=s.host, port=s.port, ssl_certfile=str(cert), ssl_keyfile=str(key),
                 ws_max_size=WS_MAX, log_level="info")

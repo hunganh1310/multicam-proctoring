@@ -48,5 +48,14 @@ def attempt_out(a: Attempt, cls=AttemptOut, **extra):
         paused_total_s=round(a.paused_total_s or 0.0, 1),
         n_events=len(a.events),
         n_open_events=sum(1 for e in a.events if e.status == EventStatus.open),
+        alert_level=alert_level(a),
         **extra,
     )
+
+
+def alert_level(a: Attempt) -> str:
+    """Đèn tín hiệu từ các cảnh báo chưa duyệt: red (có mức cao) / yellow (có mức khác) / green."""
+    open_sev = {e.severity for e in a.events if e.status == EventStatus.open}
+    if "high" in open_sev:
+        return "red"
+    return "yellow" if open_sev else "green"

@@ -1,7 +1,7 @@
 // Kiểm tra & hiệu chỉnh micro trong bước kiểm tra thiết bị:
 //   1) 3 s im lặng → noise_db (trung vị dBFS các đoạn 200 ms)
-//   2) thí sinh đọc nhỏ câu mẫu → speech_db (trung vị dBFS các đoạn 200 ms có tiếng)
-//   3) POST /api/attempts/{id}/audio-profile
+//   2) POST /api/attempts/{id}/audio-profile — mức giọng nói dùng giá trị mặc định của server
+//      (không bắt thí sinh đọc câu mẫu)
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
 import { candidateSession } from '../../lib/candidateSession'
@@ -9,13 +9,9 @@ import type { MicState } from '../../lib/mic'
 
 export interface AudioProfileInfo { noise_db: number; speech_db: number; loud_db?: number; speech_loud_db?: number; calibrated: boolean }
 
-export const SAMPLE_SENTENCE = 'Tôi xin cam đoan tự làm bài thi này một cách trung thực, không sử dụng tài liệu và không nhờ người khác giúp đỡ.'
-
 const SILENCE_MS = 3000
-const SPEECH_MS = 7000
-const MIN_VOICED = 5 // ≥ 1 s có tiếng (5 đoạn 200 ms)
 
-type Phase = 'idle' | 'silence' | 'speech' | 'saving' | 'done'
+type Phase = 'idle' | 'silence' | 'saving' | 'done'
 
 /** Thanh mức âm thanh: −90 … 0 dBFS. */
 export function LevelBar({ db, marks }: { db: number; marks?: { db: number; color: string; title: string }[] }) {
@@ -62,7 +58,7 @@ export default function AudioCheck({ attemptId, profile, onSaved }: { attemptId:
   const phaseRef = useRef<Phase>('idle')
   phaseRef.current = phase
   const { state, db } = useMic((d) => {
-    if (phaseRef.current === 'silence' || phaseRef.current === 'speech') blocks.current.push(10 ** (d / 10))
+    if (phaseRef.current === 'silence') blocks.current.push(10 ** (d / 10))
   })
   const timers = useRef<number[]>([])
   useEffect(() => () => timers.current.forEach((t) => { window.clearTimeout(t); window.clearInterval(t) }), [])
@@ -98,28 +94,17 @@ export default function AudioCheck({ attemptId, profile, onSaved }: { attemptId:
       if (seg.length < 5) { setPhase('idle'); setErr('Không nhận được tín hiệu micro. Kiểm tra micro rồi thử lại.'); return }
       if (noise <= -99) { setPhase('idle'); setErr('Micro đang bị tắt tiếng (tín hiệu bằng 0). Bật micro trong cài đặt âm thanh của máy hoặc phím tắt tiếng rồi thử lại.'); return }
       if (noise > -30) { setPhase('idle'); setErr(`Phòng quá ồn (${noise.toFixed(0)} dBFS). Hãy giữ yên lặng/tắt quạt, nhạc rồi đo lại.`); return }
-      blocks.current = []
-      setPhase('speech')
-      countdown(SPEECH_MS, () => {
-        const seg2 = segments()
-        const voiced = seg2.filter((d) => d > Math.max(noise + 6, -70))
-        if (voiced.length < MIN_VOICED) {
-          setPhase('idle')
-          setErr('Chưa nghe rõ giọng đọc. Hãy ngồi gần micro hơn và đọc to vừa đủ nghe (như tự đọc câu hỏi) rồi đo lại.')
-          return
-        }
-        void save(noise, median(voiced))
-      })
+      void save(noise)
     })
   }
 
-  async function save(noise: number, speech: number) {
+  async function save(noise: number) {
     setPhase('saving')
     try {
       const r = await api<{ ok: boolean; clamped: boolean; noise_db: number; speech_db: number; loud_db: number; speech_loud_db: number }>(
-        `/api/attempts/${attemptId}/audio-profile`, { method: 'POST', json: { noise_db: Math.round(noise * 10) / 10, speech_db: Math.round(speech * 10) / 10 } })
+        `/api/attempts/${attemptId}/audio-profile`, { method: 'POST', json: { noise_db: Math.round(noise * 10) / 10 } })
       setPhase('done')
-      setNote(`Tiếng ồn nền ${noise.toFixed(0)} dBFS · giọng đọc ${speech.toFixed(0)} dBFS` + (r.clamped ? ' (máy chủ đã điều chỉnh về khoảng hợp lệ)' : ''))
+      setNote(`Tiếng ồn nền ${noise.toFixed(0)} dBFS` + (r.clamped ? ' (máy chủ đã điều chỉnh về khoảng hợp lệ)' : ''))
       onSaved({ noise_db: r.noise_db, speech_db: r.speech_db, loud_db: r.loud_db, speech_loud_db: r.speech_loud_db, calibrated: true })
     } catch (e: any) {
       setPhase('idle')
@@ -130,7 +115,6 @@ export default function AudioCheck({ attemptId, profile, onSaved }: { attemptId:
   const calibrated = !!profile?.calibrated
   const marks = calibrated && profile ? [
     { db: profile.noise_db, color: '#888', title: 'Nền' },
-    { db: profile.speech_db, color: '#1f5eff', title: 'Giọng đọc' },
     ...(profile.loud_db != null ? [{ db: profile.loud_db, color: 'var(--danger)', title: 'Ngưỡng ồn (tạm dừng)' }] : []),
   ] : undefined
 
@@ -153,12 +137,6 @@ export default function AudioCheck({ attemptId, profile, onSaved }: { attemptId:
           <p className="muted" style={{ margin: '4px 0' }}>{state.label || 'Micro mặc định'}</p>
           {state.muted && <p className="error">Micro đang bị tắt tiếng hoặc không có tín hiệu. Bật lại micro (phím tắt tiếng, cài đặt âm thanh của máy).</p>}
           {phase === 'silence' && <p className="info-box">Hãy <b>giữ yên lặng</b> trong {left} giây để đo tiếng ồn nền…</p>}
-          {phase === 'speech' && (
-            <div className="info-box">
-              <p>Đọc <b>nhỏ, rõ</b> câu sau (như khi tự đọc câu hỏi) – còn {left} giây:</p>
-              <p className="sample-sentence">“{SAMPLE_SENTENCE}”</p>
-            </div>
-          )}
           {phase === 'saving' && <p className="muted">Đang lưu…</p>}
           <div className="row" style={{ marginTop: 8 }}>
             <button onClick={run} disabled={phase !== 'idle' && phase !== 'done'}>

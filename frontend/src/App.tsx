@@ -4,6 +4,7 @@ import { getSession, onSebRequired, setSession } from './lib/api'
 import { candidateSession } from './lib/candidateSession'
 import SebRequired from './pages/candidate/SebRequired'
 import Login from './pages/Login'
+import Register from './pages/Register'
 import CandidateHome from './pages/candidate/Home'
 import PreCheck from './pages/candidate/PreCheck'
 import ExamRoom from './pages/candidate/ExamRoom'
@@ -43,6 +44,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
       <Route path="/phone/:attemptId" element={<PhoneCam />} />
       <Route path="*" element={
         <>

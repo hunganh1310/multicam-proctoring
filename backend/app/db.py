@@ -15,19 +15,22 @@ class Base(DeclarativeBase):
 
 
 _settings = get_settings()
+IS_SQLITE = _settings.db_url.startswith("sqlite")
 engine = create_engine(
     _settings.db_url,
-    connect_args={"check_same_thread": False},
+    # SQLite: cho phép dùng kết nối từ luồng nền (pipeline CV). PostgreSQL: pool mặc định là đủ.
+    connect_args={"check_same_thread": False} if IS_SQLITE else {},
     pool_pre_ping=True,
 )
 
 
-@event.listens_for(engine, "connect")
-def _sqlite_pragmas(dbapi_conn, _):  # pragma: no cover - chỉ cấu hình
-    cur = dbapi_conn.cursor()
-    cur.execute("PRAGMA journal_mode=WAL")
-    cur.execute("PRAGMA foreign_keys=ON")
-    cur.close()
+if IS_SQLITE:
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _):  # pragma: no cover - chỉ cấu hình
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
 
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -55,8 +58,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
 
 
 def migrate(bind=None) -> list[str]:
-    """Migrate nhẹ cho SQLite cũ: thêm cột còn thiếu (ALTER TABLE ADD COLUMN). Trả về danh sách cột đã thêm."""
+    """Migrate nhẹ cho CSDL cũ: thêm cột còn thiếu (ALTER TABLE ADD COLUMN). Trả về danh sách cột đã thêm."""
     bind = bind or engine
+    pg = bind.dialect.name == "postgresql"
     added = []
     insp = inspect(bind)
     tables = set(insp.get_table_names())
@@ -66,6 +70,8 @@ def migrate(bind=None) -> list[str]:
                 continue
             have = {c["name"] for c in insp.get_columns(table)}
             if col not in have:
+                if pg:  # PostgreSQL không có kiểu DATETIME
+                    sqltype = sqltype.replace("DATETIME", "TIMESTAMP WITH TIME ZONE")
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {sqltype}"))
                 added.append(f"{table}.{col}")
     if added:

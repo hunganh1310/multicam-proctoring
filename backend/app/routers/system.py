@@ -22,6 +22,7 @@ def info():
         "api_public_url": s.api_public_url or "",
         "app_env": s.app_env,
         "seb_enforce": s.seb_enforce,
+        "allow_register": s.allow_register,
         "capture_hz": s.effective_capture_hz,
         "evidence_retention_days": s.evidence_retention_days,
         "models_ready": service.analyzer is not None,
@@ -34,6 +35,18 @@ def info():
 @router.get("/system/time")
 def server_time():
     return {"ts": time.time() * 1000.0}
+
+
+CA_CERT = Path(__file__).resolve().parents[2] / "certs" / "ca.cer"
+
+
+@router.get("/system/ca.cer")
+def local_ca():
+    """CA nội bộ (chỉ chứng chỉ công khai, DER) để cài lên điện thoại ở chế độ LAN. Production dùng
+    Let's Encrypt qua Caddy nên không phục vụ."""
+    if get_settings().is_production or not CA_CERT.exists():
+        raise HTTPException(404, "Không có CA nội bộ")
+    return FileResponse(CA_CERT, media_type="application/x-x509-ca-cert", filename="proctoring-local-ca.cer")
 
 
 def _safe_path(root: Path, rel: str) -> Path:

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, setSession, User } from '../lib/api'
 
 export default function Login() {
@@ -11,6 +11,8 @@ export default function Login() {
   const [lockUntil, setLockUntil] = useState(0) // bị giới hạn đăng nhập (429) tới thời điểm này
   const [now, setNow] = useState(Date.now())
   const waitS = Math.max(0, Math.ceil((lockUntil - now) / 1000))
+  const [canRegister, setCanRegister] = useState(false)
+  useEffect(() => { api<{ allow_register?: boolean }>('/api/system/info').then((i) => setCanRegister(!!i.allow_register)).catch(() => undefined) }, [])
 
   useEffect(() => {
     if (!lockUntil) return
@@ -54,6 +56,7 @@ export default function Login() {
           {err && <p className="error">{err}{waitS > 0 && <> Vui lòng thử lại sau <b>{waitS}</b> giây.</>}</p>}
           <button disabled={busy || !username || waitS > 0} style={{ width: '100%' }}>Đăng nhập</button>
         </form>
+        {canRegister && <p className="muted" style={{ marginTop: 12, textAlign: 'center' }}>Thí sinh chưa có tài khoản? <Link to="/register">Đăng ký</Link></p>}
       </div>
     </div>
   )

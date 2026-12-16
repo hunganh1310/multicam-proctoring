@@ -71,8 +71,11 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 
 .tile { cursor: pointer; }
 .tile .cams { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.risk { font-weight: 700; }
-.risk.high { color: var(--danger); } .risk.medium { color: var(--warn); } .risk.low { color: var(--ok); }
+.light { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.light .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.light.green { color: var(--ok); } .light.green .dot { background: var(--ok); }
+.light.yellow { color: #9a5d00; } .light.yellow .dot { background: var(--warn); }
+.light.red { color: var(--danger); } .light.red .dot { background: var(--danger); box-shadow: 0 0 0 3px #fde3e5; }
 
 .alert-feed { max-height: 70vh; overflow: auto; }
 .alert-item { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -110,7 +113,6 @@ code.key { word-break: break-all; font-size: 12px; }
 .level-fill { height: 100%; transition: width 0.1s linear; }
 .level-mark { position: absolute; top: 0; width: 2px; height: 100%; }
 .info-box { background: #e5ecff; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
-.sample-sentence { font-size: 18px; font-weight: 600; line-height: 1.5; margin: 6px 0 0; }
 
 /* Lớp phủ tạm dừng bài thi (che đề) */
 .pause-overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; background: rgba(15, 20, 35, 0.92); display: flex; align-items: center; justify-content: center; padding: 16px; }

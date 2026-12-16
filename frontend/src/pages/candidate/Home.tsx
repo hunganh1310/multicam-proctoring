@@ -36,7 +36,7 @@ export default function CandidateHome() {
               <td>{e.status !== 'submitted' && <button onClick={() => enter(e)}>{e.status === 'in_progress' ? 'Tiếp tục' : 'Vào phòng thi'}</button>}</td>
             </tr>
           ))}
-          {!exams.length && <tr><td colSpan={5} className="muted">Bạn chưa được xếp vào ca thi nào.</td></tr>}
+          {!exams.length && <tr><td colSpan={5} className="muted">Bạn chưa được xếp vào ca thi nào. Hãy gửi tên đăng nhập của bạn cho giám thị để được thêm vào ca thi.</td></tr>}
         </tbody>
       </table>
     </div>

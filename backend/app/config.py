@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     secret_key: str = DEV_SECRET_KEY
     token_ttl_hours: int = 12
     data_dir: Path = BACKEND_DIR / "data"
+    # URL CSDL SQLAlchemy, vd postgresql+psycopg://proctor:matkhau@db:5432/proctor.
+    # Bỏ trống -> SQLite tại data_dir/proctor.db (dev, test).
+    database_url: str | None = None
     models_dir: Path = BACKEND_DIR / "models"
     frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
 
@@ -81,6 +84,10 @@ class Settings(BaseSettings):
     # --- Đăng nhập ---
     login_max_failures: int = 5
     login_window_s: float = 300.0
+    # Thí sinh tự đăng ký (PROCTOR_ALLOW_REGISTER=false để tắt); giới hạn số tài khoản tạo mới mỗi IP
+    allow_register: bool = True
+    register_max_per_ip: int = 30
+    register_window_s: float = 3600.0
 
     # --- Ghi dữ liệu thô phục vụ đánh giá ---
     record_raw_default: bool = False
@@ -122,6 +129,8 @@ class Settings(BaseSettings):
 
     @property
     def db_url(self) -> str:
+        if self.database_url:
+            return self.database_url
         return f"sqlite:///{(self.data_dir / 'proctor.db').as_posix()}"
 
     @property

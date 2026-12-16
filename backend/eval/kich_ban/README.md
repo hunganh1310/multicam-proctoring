@@ -7,7 +7,7 @@
 ## 1. Bố trí
 
 - **Webcam (main):** camera laptop, chính diện như khi thi.
-- **Điện thoại camera phụ (side):** đặt chéo phía sau-bên hông, cao ~1–1,5 m, thấy **mặt bàn, hai tay, mép bàn** và một phần màn hình. Giữ cố định suốt buổi; ghi lại vị trí mép bàn trên ảnh (tỷ lệ chiều cao 0–1) vào `desk_line`.
+- **Điện thoại camera phụ (side):** đặt ở **cạnh ngắn của bàn**, cao hơn mặt bàn ~30–50 cm (giá đỡ hoặc chồng sách), hướng chéo xuống để thấy **hai tay, mặt bàn và khoảng giữa mép bàn với đùi** (như Phụ lục B của báo cáo). Giữ cố định suốt buổi; giữa các buổi đổi sang bên trái/phải. Ghi vị trí mép bàn trên ảnh (tỷ lệ chiều cao 0–1) vào `desk_line`.
 - **Đạo cụ:** một **điện thoại thứ hai** (điện thoại kia đang làm camera), sách/vở, tờ giấy nhỏ, giấy nháp + bút, chai nước. Cần **người phụ** cho `PERSON2`, `N_PASSBY`.
 - **Quay qua hệ thống (khuyến nghị):** tạo ca thi, tick *Ghi toàn bộ khung hình*, thí sinh vào thi như bình thường; bản ghi nằm ở `backend/data/recordings/attempt_<id>_<thời gian>/`.
 

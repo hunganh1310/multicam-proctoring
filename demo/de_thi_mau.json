@@ -1,0 +1,77 @@
+[
+  {
+    "text": "Trong mô hình OSI, giao thức IP hoạt động ở tầng nào?",
+    "options": ["Tầng Liên kết dữ liệu", "Tầng Mạng", "Tầng Giao vận", "Tầng Ứng dụng"],
+    "correct_index": 1
+  },
+  {
+    "text": "Giao thức nào đảm bảo truyền dữ liệu tin cậy, có thứ tự?",
+    "options": ["UDP", "IP", "TCP", "ICMP"],
+    "correct_index": 2
+  },
+  {
+    "text": "Cổng mặc định của giao thức HTTPS là bao nhiêu?",
+    "options": ["21", "80", "443", "8080"],
+    "correct_index": 2
+  },
+  {
+    "text": "Địa chỉ IPv4 nào sau đây là địa chỉ mạng riêng (private)?",
+    "options": ["8.8.8.8", "192.168.1.10", "172.32.0.1", "11.0.0.1"],
+    "correct_index": 1
+  },
+  {
+    "text": "DNS dùng để làm gì?",
+    "options": ["Cấp phát địa chỉ IP động", "Phân giải tên miền thành địa chỉ IP", "Mã hoá dữ liệu truyền đi", "Định tuyến gói tin giữa các mạng"],
+    "correct_index": 1
+  },
+  {
+    "text": "Cấu trúc dữ liệu nào hoạt động theo nguyên tắc LIFO (vào sau ra trước)?",
+    "options": ["Hàng đợi (Queue)", "Ngăn xếp (Stack)", "Danh sách liên kết", "Cây nhị phân"],
+    "correct_index": 1
+  },
+  {
+    "text": "Độ phức tạp thời gian của tìm kiếm nhị phân trên mảng đã sắp xếp n phần tử là?",
+    "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
+    "correct_index": 1
+  },
+  {
+    "text": "Thuật toán sắp xếp nào có độ phức tạp trung bình O(n log n)?",
+    "options": ["Sắp xếp nổi bọt (Bubble sort)", "Sắp xếp chèn (Insertion sort)", "Sắp xếp trộn (Merge sort)", "Sắp xếp chọn (Selection sort)"],
+    "correct_index": 2
+  },
+  {
+    "text": "Trong SQL, câu lệnh nào dùng để lấy dữ liệu từ bảng?",
+    "options": ["INSERT", "UPDATE", "SELECT", "DELETE"],
+    "correct_index": 2
+  },
+  {
+    "text": "Khoá chính (primary key) của một bảng có tính chất nào?",
+    "options": ["Được phép trùng lặp", "Được phép để trống (NULL)", "Duy nhất và không NULL", "Chỉ chứa kiểu số"],
+    "correct_index": 2
+  },
+  {
+    "text": "Số nhị phân 1011 có giá trị thập phân là bao nhiêu?",
+    "options": ["9", "10", "11", "13"],
+    "correct_index": 2
+  },
+  {
+    "text": "1 byte gồm bao nhiêu bit?",
+    "options": ["4", "8", "16", "32"],
+    "correct_index": 1
+  },
+  {
+    "text": "Trong lập trình hướng đối tượng, tính chất che giấu dữ liệu bên trong lớp gọi là gì?",
+    "options": ["Kế thừa", "Đa hình", "Đóng gói", "Trừu tượng"],
+    "correct_index": 2
+  },
+  {
+    "text": "Lệnh Git nào dùng để tải các thay đổi từ kho từ xa về và gộp vào nhánh hiện tại?",
+    "options": ["git push", "git pull", "git commit", "git clone"],
+    "correct_index": 1
+  },
+  {
+    "text": "Hệ điều hành KHÔNG làm nhiệm vụ nào sau đây?",
+    "options": ["Quản lý bộ nhớ", "Lập lịch tiến trình", "Quản lý tệp", "Biên dịch mã nguồn thành mã máy"],
+    "correct_index": 3
+  }
+]

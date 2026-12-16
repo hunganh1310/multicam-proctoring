@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../../lib/api'
 
@@ -16,11 +16,18 @@ export default function ProctorHome() {
     api('/api/system/info').then(setSys).catch(() => undefined)
   }, [])
 
-  async function create() {
+  const [duration, setDuration] = useState(30)
+  const [busy, setBusy] = useState(false)
+
+  async function create(ev: FormEvent) {
+    ev.preventDefault() // nút submit hoặc nhấn Enter trong ô tên đều tạo ca thi
+    if (!title.trim()) { setErr('Nhập tên ca thi trước khi tạo'); return }
+    if (!(duration >= 1)) { setErr('Thời lượng phải từ 1 phút'); return }
+    setBusy(true); setErr('')
     try {
-      const e = await api<Exam>('/api/exams', { method: 'POST', json: { title, duration_min: 30 } })
+      const e = await api<Exam>('/api/exams', { method: 'POST', json: { title: title.trim(), duration_min: duration } })
       nav(`/proctor/exam/${e.id}`)
-    } catch (ex: any) { setErr(ex.message) }
+    } catch (ex: any) { setErr('Không tạo được ca thi: ' + ex.message) } finally { setBusy(false) }
   }
 
   return (
@@ -29,10 +36,14 @@ export default function ProctorHome() {
         <div className="panel error">Mô hình CV chưa sẵn sàng{sys.models_error ? `: ${sys.models_error}` : ' (đang nạp…)'}. Chạy <code>python scripts/download_models.py</code>.</div>
       )}
       <div className="panel">
-        <div className="row"><h1 style={{ marginRight: 'auto' }}>Ca thi</h1>
-          <input placeholder="Tên ca thi mới" value={title} onChange={(e) => setTitle(e.target.value)} style={{ maxWidth: 280 }} />
-          <button onClick={create} disabled={!title}>Tạo ca thi</button>
-        </div>
+        <h1>Ca thi</h1>
+        <form className="row" onSubmit={create} style={{ marginBottom: 12 }}>
+          <input placeholder="Tên ca thi mới, vd. Giữa kỳ Toán rời rạc" value={title} onChange={(e) => setTitle(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
+          <label className="row" style={{ margin: 0, gap: 6 }}>
+            <input type="number" min={1} value={duration} onChange={(e) => setDuration(Number(e.target.value))} style={{ width: 80 }} /> phút
+          </label>
+          <button type="submit" disabled={busy}>{busy ? 'Đang tạo…' : '+ Tạo ca thi'}</button>
+        </form>
         {err && <p className="error">{err}</p>}
         <table>
           <thead><tr><th>Tên</th><th>Thời lượng</th><th>Câu hỏi</th><th>Thí sinh</th><th>Camera phụ</th><th></th></tr></thead>

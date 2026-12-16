@@ -15,7 +15,7 @@ from ..auth import require_candidate
 from ..config import get_settings
 from ..db import get_db
 from ..models import Answer, Attempt, AttemptStatus, Exam, ExamCandidate, User
-from ..audio.monitor import AudioProfile, clamp_profile
+from ..audio.monitor import DEFAULT_SPEECH_DB, AudioProfile, clamp_profile
 from ..schemas import AnswerIn, AudioProfileIn, BrowserEventIn, DeskLineIn, QuestionPublic
 from ..streaming.service import service
 from ..utils import as_utc, public_base_url, remaining_seconds
@@ -268,14 +268,17 @@ def give_consent(attempt_id: int, request: Request, db: Session = Depends(get_db
 @router.post("/attempts/{attempt_id}/audio-profile")
 def set_audio_profile(attempt_id: int, request: Request, body: AudioProfileIn, db: Session = Depends(get_db),
                       user: User = Depends(require_candidate)):
-    """Hồ sơ hiệu chỉnh âm thanh (client tự đo ở bước kiểm tra thiết bị): `noise_db` khi im lặng 3 s,
-    `speech_db` khi đọc nhỏ câu mẫu. Server kẹp về khoảng hợp lý rồi lưu; trả về ngưỡng sẽ áp dụng."""
+    """Hồ sơ hiệu chỉnh âm thanh (client tự đo ở bước kiểm tra thiết bị): `noise_db` khi im lặng 3 s;
+    `speech_db` (mức giọng đọc nhỏ) không bắt buộc — thiếu thì dùng mức mặc định. Server kẹp về khoảng
+    hợp lý rồi lưu; trả về ngưỡng sẽ áp dụng."""
     a = _own_attempt(db, attempt_id, user, request)
     if a.status == AttemptStatus.submitted:
         raise HTTPException(409, "Bạn đã nộp bài")
-    prof, clamped = clamp_profile(body.noise_db, body.speech_db)
+    speech = body.speech_db if body.speech_db is not None else DEFAULT_SPEECH_DB
+    prof, clamped = clamp_profile(body.noise_db, speech)
     a.audio_profile = {"noise_db": prof.noise_db, "speech_db": prof.speech_db,
-                       "raw": {"noise_db": round(body.noise_db, 1), "speech_db": round(body.speech_db, 1)},
+                       "raw": {"noise_db": round(body.noise_db, 1),
+                               "speech_db": None if body.speech_db is None else round(body.speech_db, 1)},
                        "clamped": clamped, "at": datetime.now(timezone.utc).isoformat()}
     db.commit()
     p = service.find_processor(a.id)

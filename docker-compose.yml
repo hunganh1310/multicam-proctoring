@@ -1,23 +1,51 @@
 # Chế độ Demo LAN: HTTPS tự ký trên cổng 8443, seed giám thị + thí sinh + ca thi mẫu.
 # Production (EC2 + Caddy) dùng docker-compose.prod.yml.
+#   docker compose up -d --build
+# Gồm 2 container:
+#   db       – PostgreSQL 16 (dữ liệu trong volume pg-data)
+#   proctor  – backend FastAPI + CV, phục vụ luôn frontend đã build (frontend/dist được build trong Dockerfile)
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: proctor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-proctor-dev}
+      POSTGRES_DB: proctor
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    # Không mở cổng 5432 ra ngoài; muốn xem dữ liệu: docker compose exec db psql -U proctor
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proctor -d proctor"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   proctor:
     build: .
     image: multicam-proctoring:latest
     # Dockerfile mặc định không seed; chế độ LAN cần tài khoản demo nên seed trước khi chạy
     command: ["sh", "-c", "python -m app.seed && python run.py"]
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8443:8443"
     environment:
       APP_ENV: dev
+      PROCTOR_DATABASE_URL: postgresql+psycopg://proctor:${POSTGRES_PASSWORD:-proctor-dev}@db:5432/proctor
       # Container không tự biết IP LAN của máy host -> cần cho mã QR và chứng chỉ HTTPS
       PROCTOR_HOST_LAN_IP: ${HOST_LAN_IP:?Hay dat HOST_LAN_IP trong file .env (IP LAN cua may, vd 192.168.1.10)}
       PROCTOR_SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       PROCTOR_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-giamthi123}
+      # Tuỳ chọn: URL công khai (vd địa chỉ Cloudflare Tunnel) cho link QR điện thoại
+      PROCTOR_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     volumes:
+      # Ảnh/clip bằng chứng, ảnh khuôn mặt (CSDL đã chuyển sang Postgres)
       - proctor-data:/data
       - ./backend/certs:/app/backend/certs
     restart: unless-stopped
 
 volumes:
   proctor-data:
+  pg-data:

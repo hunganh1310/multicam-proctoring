@@ -14,6 +14,13 @@ class LoginIn(BaseModel):
     password: str
 
 
+class RegisterIn(BaseModel):
+    """Thí sinh tự đăng ký. Tên đăng nhập: 3–32 ký tự chữ thường, số, '.', '_', '-'."""
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9._-]+$")
+    password: str = Field(min_length=6, max_length=128)
+    full_name: str = Field(min_length=1, max_length=128)
+
+
 class UserOut(ORM):
     id: int
     username: str
@@ -140,6 +147,9 @@ class AttemptOut(ORM):
     paused_total_s: float = 0.0
     n_events: int = 0
     n_open_events: int = 0
+    # Đèn tín hiệu cho giám thị (thay cho hiển thị điểm rủi ro): red = có cảnh báo mức cao chưa duyệt,
+    # yellow = có cảnh báo khác chưa duyệt, green = không còn cảnh báo nào chưa duyệt
+    alert_level: str = "green"
 
 
 class AttemptDetail(AttemptOut):
@@ -164,4 +174,5 @@ class DeskLineIn(BaseModel):
 class AudioProfileIn(BaseModel):
     """Hồ sơ âm thanh do client tự đo (dBFS). Giá trị ngoài khoảng hợp lý sẽ được server kẹp lại."""
     noise_db: float = Field(ge=-140, le=10)
-    speech_db: float = Field(ge=-140, le=10)
+    # Không bắt buộc: giao diện hiện chỉ đo tiếng ồn nền; thiếu thì server dùng mức giọng mặc định
+    speech_db: float | None = Field(default=None, ge=-140, le=10)

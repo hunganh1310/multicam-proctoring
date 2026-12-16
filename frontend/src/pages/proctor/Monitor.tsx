@@ -5,13 +5,14 @@ import { useProctorSocket } from '../../lib/proctorSocket'
 import { ImageView } from '../../components/VideoView'
 import { SyncStats } from '../../components/SyncStats'
 import { AudioLine, PauseControl } from '../../components/AudioStatus'
+import { AlertLevel, raiseLevel, StatusLight } from '../../components/StatusLight'
 
-interface Attempt { id: number; username: string; full_name: string; status: string; risk_score: number; n_open_events: number; verified: boolean; score: number | null
+interface Attempt { id: number; username: string; full_name: string; status: string; alert_level: AlertLevel; n_open_events: number; verified: boolean; score: number | null
   paused?: boolean; pause_count?: number; paused_total_s?: number }
+const LEVEL_ORDER: Record<AlertLevel, number> = { red: 0, yellow: 1, green: 2 }
 interface AlertMsg { attempt_id: number; event_id: number; event_type: string; label: string; severity: string; multi_view: boolean; tier: string; alert_ts: number; evidence_image?: string; cameras: string[] }
 
 const STATUS: Record<string, string> = { checking: 'Kiểm tra', pending: 'Chờ', in_progress: 'Đang thi', submitted: 'Đã nộp' }
-export const riskClass = (r: number) => (r >= 50 ? 'high' : r >= 20 ? 'medium' : 'low')
 
 export default function Monitor() {
   const { id } = useParams()
@@ -22,7 +23,9 @@ export default function Monitor() {
   const [status, setStatus] = useState<Record<number, any>>({})
   const [title, setTitle] = useState('')
 
-  const load = useCallback(() => api<Attempt[]>(`/api/exams/${examId}/attempts`).then(setAttempts), [examId])
+  // Thí sinh có đèn đỏ lên đầu, rồi vàng, rồi xanh
+  const load = useCallback(() => api<Attempt[]>(`/api/exams/${examId}/attempts`)
+    .then((arr) => setAttempts([...arr].sort((a, b) => LEVEL_ORDER[a.alert_level] - LEVEL_ORDER[b.alert_level]))), [examId])
   useEffect(() => {
     load()
     api(`/api/exams/${examId}`).then((e) => setTitle(e.title))
@@ -34,7 +37,7 @@ export default function Monitor() {
     if (m.exam_id !== examId) return
     if (m.type === 'alert') {
       setAlerts((a) => [m, ...a].slice(0, 200))
-      setAttempts((arr) => arr.map((x) => (x.id === m.attempt_id ? { ...x, risk_score: m.risk, n_open_events: x.n_open_events + 1 } : x)))
+      setAttempts((arr) => arr.map((x) => (x.id === m.attempt_id ? { ...x, alert_level: raiseLevel(x.alert_level, m.severity), n_open_events: x.n_open_events + 1 } : x)))
     } else if (m.type === 'status') {
       setStatus((s) => ({ ...s, [m.attempt_id]: m }))
     } else if (m.type === 'pause' || m.type === 'resume') {
@@ -67,7 +70,7 @@ export default function Monitor() {
                   <b>{a.full_name || a.username}</b>
                   <span className="muted">{STATUS[a.status] ?? a.status}</span>
                   <span className="spacer" />
-                  <span className={'risk ' + riskClass(a.risk_score)}>{a.risk_score.toFixed(0)}</span>
+                  <StatusLight level={a.alert_level} />
                 </div>
                 <div className="cams">
                   <ImageView src={frames[a.id]?.main} label="Chính" />

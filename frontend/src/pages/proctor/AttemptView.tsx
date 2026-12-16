@@ -6,7 +6,7 @@ import { ClipPlayer } from '../../components/ClipPlayer'
 import { ImageView } from '../../components/VideoView'
 import { SyncStats } from '../../components/SyncStats'
 import { AudioLine, PauseControl } from '../../components/AudioStatus'
-import { riskClass } from './Monitor'
+import { AlertLevel, StatusLight } from '../../components/StatusLight'
 
 interface Ev {
   id: number; type: string; label: string; severity: string; score: number; start_ts: number; end_ts: number | null; alert_ts: number
@@ -14,12 +14,13 @@ interface Ev {
 }
 interface Detail {
   id: number; exam_id: number; exam_title: string; username: string; full_name: string; status: string; verified: boolean; verify_score: number | null
-  risk_score: number; score: number | null; started_at: string | null; submitted_at: string | null; desk_line: number; events: Ev[]
+  alert_level: AlertLevel; score: number | null; started_at: string | null; submitted_at: string | null; desk_line: number; events: Ev[]
   paused?: boolean; pause_count?: number; paused_total_s?: number
 }
 
 const COLORS: Record<string, string> = { high: '#d92d3a', medium: '#e08a00', low: '#1f5eff' }
 const STATUS_LABEL: Record<string, string> = { open: 'Chưa duyệt', confirmed: 'Gian lận', dismissed: 'Bác bỏ' }
+const SEVERITY_LABEL: Record<string, string> = { high: 'Cao', medium: 'Trung bình', low: 'Thấp' }
 
 export default function AttemptView() {
   const { id } = useParams()
@@ -72,7 +73,7 @@ export default function AttemptView() {
         <h1 style={{ margin: 0 }}>{d.full_name || d.username}</h1>
         <span className="muted">{d.status}{d.score != null ? ` · điểm ${d.score}` : ''}</span>
         <span className="spacer" />
-        <span>Điểm rủi ro <span className={'risk ' + riskClass(d.risk_score)} style={{ fontSize: 22 }}>{d.risk_score.toFixed(0)}</span></span>
+        <StatusLight level={d.alert_level} />
       </div>
 
       <div className="grid grid-2">
@@ -111,7 +112,7 @@ export default function AttemptView() {
               <div className="row" style={{ marginBottom: 8 }}>
                 <span className={'badge ' + sel.severity}>{EVENT_LABELS[sel.type] ?? sel.label}</span>
                 {sel.confirmed_multi_view && <span className="badge multi">Xác nhận 2 góc</span>}
-                <span className="muted">{fmtTime(sel.start_ts)} → {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · camera: {camLabel(sel.cameras) || '–'} · +{sel.score}</span>
+                <span className="muted">{fmtTime(sel.start_ts)} → {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · camera: {camLabel(sel.cameras) || '–'}</span>
               </div>
               {sel.evidence_clip ? <ClipPlayer key={sel.id} clip={sel.evidence_clip} audio={sel.evidence_audio} /> : (
                 <>
@@ -150,16 +151,15 @@ export default function AttemptView() {
           ))}
         </div>
         <table>
-          <thead><tr><th>Thời điểm</th><th>Loại</th><th>Mức</th><th>Camera</th><th>Thời lượng</th><th>Điểm</th><th>Trạng thái</th></tr></thead>
+          <thead><tr><th>Thời điểm</th><th>Loại</th><th>Mức</th><th>Camera</th><th>Thời lượng</th><th>Trạng thái</th></tr></thead>
           <tbody>
             {events.map((e) => (
               <tr key={e.id} onClick={() => setSel(e)} style={{ cursor: 'pointer', background: sel?.id === e.id ? 'var(--bg)' : undefined }}>
                 <td>{fmtTime(e.alert_ts)}</td>
                 <td>{EVENT_LABELS[e.type] ?? e.label} {e.confirmed_multi_view && <span className="badge multi">2 góc</span>}</td>
-                <td><span className={'badge ' + e.severity}>{e.severity}</span></td>
+                <td><span className={'badge ' + e.severity}>{SEVERITY_LABEL[e.severity] ?? e.severity}</span></td>
                 <td>{camLabel(e.cameras)}{e.evidence_audio ? ' · có âm thanh' : ''}</td>
                 <td>{e.end_ts ? `${(e.end_ts - e.start_ts).toFixed(1)} s` : '…'}</td>
-                <td>{e.score}</td>
                 <td>{STATUS_LABEL[e.status]}</td>
               </tr>
             ))}
