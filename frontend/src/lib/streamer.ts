@@ -6,7 +6,7 @@
 //
 // Lưới chụp (xem .claude/context/protocol.md): P = 1000 / capture_hz (capture_hz lấy từ `hello`, mặc định 5).
 // Chụp tại mốc k·P theo đồng hồ server: next = ceil((Date.now() + offset) / P) · P, hẹn giờ next − offset − Date.now().
-// Hai camera (webcam + điện thoại) cùng lưới nên khung cùng mốc k được chụp gần như cùng lúc.
+// Hai camera (webcam + điện thoại/webcam USB) cùng lưới nên khung cùng mốc k được chụp gần như cùng lúc.
 // Đến mốc mà khung trước chưa gửi xong / bufferedAmount > 256 KB / hẹn giờ trễ quá P/2 → BỎ cả mốc (không dồn).
 //
 // Thích ứng: hạ chất lượng trước (bậc TIERS), chỉ khi ở bậc thấp nhất mới giảm fps (chụp mốc chẵn 2P, vẫn thẳng lưới).
@@ -49,7 +49,7 @@ export interface StreamerStats {
   /** băng thông gửi (kbit/s) */
   kbps: number
   lastError?: string
-  /** mã đóng WS khiến streamer dừng hẳn (4400/4401/4409) */
+  /** mã đóng WS khiến streamer dừng hẳn (4400/4401/4409/4410) */
   closeCode?: number
 }
 
@@ -203,6 +203,14 @@ export class CameraStreamer {
         // 4409: lượt thi đã nộp; 4400: camera không hợp lệ → dừng hẳn, không thử lại
         this.stats.closeCode = ev.code
         this.stats.lastError = ev.code === 4409 ? 'Lượt thi đã nộp bài – ngừng gửi camera.' : 'Camera không hợp lệ cho lượt thi này.'
+        this.closed = true
+        this.emitStats()
+        return
+      }
+      if (ev.code === 4410) {
+        // Camera phụ vừa được thay bằng nguồn khác (điện thoại ↔ webcam USB): không giành lại
+        this.stats.closeCode = ev.code
+        this.stats.lastError = 'Camera phụ đã được chuyển sang thiết bị khác.'
         this.closed = true
         this.emitStats()
         return
@@ -428,15 +436,15 @@ export class CameraStreamer {
   }
 }
 
-export async function openCamera(facing: 'user' | 'environment' = 'user', deviceId?: string) {
+export async function openCamera(facing: 'user' | 'environment' = 'user', deviceId?: string, width = 1280, height = 720) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('Trình duyệt không hỗ trợ camera hoặc trang không chạy qua HTTPS')
   }
   return navigator.mediaDevices.getUserMedia({
     audio: false,
     video: deviceId
-      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-      : { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      ? { deviceId: { exact: deviceId }, width: { ideal: width }, height: { ideal: height } }
+      : { facingMode: facing, width: { ideal: width }, height: { ideal: height } },
   })
 }
 

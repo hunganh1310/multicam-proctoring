@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, camLabel, EVENT_LABELS, evidenceUrl, fmtTime } from '../../lib/api'
+import { api, camLabel, EVENT_LABELS, evidenceUrl, fmtTime, sideLabel } from '../../lib/api'
 import { useProctorSocket } from '../../lib/proctorSocket'
 import { ClipPlayer } from '../../components/ClipPlayer'
 import { ImageView } from '../../components/VideoView'
@@ -81,7 +81,7 @@ export default function AttemptView() {
           <h2>Trực tiếp</h2>
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <ImageView src={frames[attemptId]?.main} label="Webcam" />
-            <ImageView src={frames[attemptId]?.side} label="Điện thoại">
+            <ImageView src={frames[attemptId]?.side} label={sideLabel(live?.side_source)}>
               <div className="desk-line" style={{ top: `${(live?.desk_line ?? d.desk_line) * 100}%` }} />
             </ImageView>
           </div>

@@ -65,6 +65,7 @@ class AttemptProcessor:
         )
         self.raw = RawRecorder(settings.recordings_dir, attempt_id) if record_raw else None
         self.connected: dict[str, bool] = {c: False for c in CAMERAS}
+        self.side_source: str | None = None  # "phone" (QR) | "usb" (webcam cắm vào máy tính)
         # Thống kê do client tự báo qua {"type":"stats_client"} (bậc chất lượng, mốc bị bỏ, kbps)
         self.client_stats: dict[str, dict] = {}
         self._lost_flag: dict[str, bool] = {c: False for c in CAMERAS}
@@ -400,6 +401,7 @@ class AttemptProcessor:
             "active": self.active,
             "desk_line": self.desk_line,
             "connected": self.connected,
+            "side_source": self.side_source,
             "fps": {c: round(b.fps(), 1) for c, b in self.buffers.items()},
             "skew": skew,
             "sync": {

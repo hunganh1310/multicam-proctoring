@@ -318,3 +318,52 @@ def test_audio_profile_noise_only(client):
     assert r.json()["noise_db"] == -55 and r.json()["speech_db"] == -30  # mức giọng mặc định
     with SessionLocal() as db:
         assert db.get(Attempt, aid).audio_profile["raw"]["speech_db"] is None
+
+
+def test_side_camera_phone_and_usb_replace_each_other(client):
+    """Camera phụ: điện thoại (phone_token) hoặc webcam USB (vé WS); kết nối mới thay kết nối cũ (4410)."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.routers.ws import WS_REPLACED, WS_UNAUTHORIZED
+    from app.streaming.service import service
+
+    h = login(client, "t_cand")
+    info = client.post(f"/api/me/exams/{exam_id()}/attempt", headers=h).json()
+    aid, phone = info["attempt_id"], info["phone_url"].split("t=")[-1]
+
+    def get_info():
+        return client.get(f"/api/attempts/{aid}/info", headers=h).json()
+
+    def ticket():
+        return client.post(f"/api/candidate/attempts/{aid}/ws-ticket", headers=h).json()["ticket"]
+
+    def wait(cond):
+        for _ in range(50):
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    try:
+        with client:  # một event loop chung cho mọi WS (không chờ nạp mô hình)
+            with client.websocket_connect(f"/ws/cam/{aid}/side?token={phone}") as w1:
+                assert w1.receive_json()["type"] == "hello"
+                assert get_info()["side_source"] == "phone" and get_info()["cameras"]["side"]
+                t = ticket()
+                with client.websocket_connect(f"/ws/cam/{aid}/side?ticket={t}") as w2:
+                    assert w2.receive_json()["camera"] == "side"
+                    with pytest.raises(WebSocketDisconnect) as e:
+                        w1.receive_json()
+                    assert e.value.code == WS_REPLACED
+                    # kết nối cũ đóng không được làm "mất" camera phụ đang dùng
+                    time.sleep(0.1)
+                    i = get_info()
+                    assert i["side_source"] == "usb" and i["cameras"]["side"] is True
+                    with client.websocket_connect(f"/ws/cam/{aid}/side?ticket={t}") as w3:  # vé đã dùng
+                        with pytest.raises(WebSocketDisconnect) as e:
+                            w3.receive_json()
+                        assert e.value.code == WS_UNAUTHORIZED
+                    assert get_info()["cameras"]["side"] is True
+                assert wait(lambda: not get_info()["cameras"]["side"])
+    finally:
+        service.end_attempt(aid)

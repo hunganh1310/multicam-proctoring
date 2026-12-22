@@ -3,7 +3,7 @@
 **Hệ thống thi trực tuyến giám sát thí sinh bằng nhiều camera, ứng dụng thị giác máy tính để phát
 hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đại học Bách khoa Hà Nội.
 
-- Thí sinh: đăng nhập → kết nối webcam + điện thoại (quét QR) → làm bài trắc nghiệm có hẹn giờ.
+- Thí sinh: đăng nhập → kết nối webcam + camera phụ (điện thoại quét QR, hoặc webcam thứ hai cắm USB) → làm bài trắc nghiệm có hẹn giờ.
 - Giám thị: tạo ca thi/câu hỏi/thí sinh, xem trực tiếp 2 camera của mọi thí sinh, nhận cảnh báo thời gian thực,
   xem ảnh/clip bằng chứng, xác nhận hoặc bác bỏ.
 - Pipeline CV: YuNet + SFace (phát hiện/xác thực mặt), MediaPipe Face Landmarker (tư thế đầu),
@@ -57,7 +57,8 @@ cd ..\backend
   chứng chỉ tự ký (trình duyệt chỉ cho mở camera trên HTTPS). Nếu Windows Firewall hỏi, cho phép Python ở mạng Private.
 - `python run.py --http 8000`: chế độ HTTP chỉ dùng trên chính máy này (localhost được phép mở webcam), tiện khi phát triển.
 - Phát triển frontend có hot-reload: `npm run dev` (https://localhost:5173, proxy sang backend :8443).
-- Không có điện thoại? Dùng thí sinh giả lập phát video: `python scripts/simulate_client.py --user sv01 --main a.mp4 --side b.mp4`.
+- Không dùng điện thoại? Ở bước kiểm tra trước giờ thi, chọn **Webcam USB cắm vào máy tính** rồi chọn webcam thứ hai.
+- Không có camera nào? Dùng thí sinh giả lập phát video: `python scripts/simulate_client.py --user sv01 --main a.mp4 --side b.mp4`.
 - GPU: đặt `PROCTOR_DEVICE=cuda:0` (cần cài PyTorch bản CUDA) để YOLO chạy trên GPU.
 
 ## Docker Compose

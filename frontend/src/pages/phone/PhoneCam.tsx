@@ -21,7 +21,7 @@ export default function PhoneCam() {
   const [saved, setSaved] = useState('')
   const [hiddenNote, setHiddenNote] = useState('')
   const [wakeOk, setWakeOk] = useState<boolean | null>(null)
-  // Server đóng WS với mã 4409 (đã nộp bài) / 4401 (mã sai, hết hạn) / 4400: dừng hẳn, không mở lại camera
+  // Server đóng WS với mã 4409 (đã nộp bài) / 4410 (đã chuyển sang nguồn camera phụ khác) / 4401 (mã sai, hết hạn) / 4400: dừng hẳn, không mở lại camera
   const [ended, setEnded] = useState<number | null>(null)
   const endedRef = useRef<number | null>(null)
 
@@ -142,6 +142,11 @@ export default function PhoneCam() {
         <b>Camera phụ – lượt thi #{attemptId}</b>
         {ended === 4409 ? (
           <div style={{ fontSize: 15 }}>Bài thi đã được nộp. Camera điện thoại đã dừng – bạn có thể đóng trang này.</div>
+        ) : ended === 4410 ? (
+          <>
+            <div style={{ fontSize: 15 }}>Camera phụ đã được chuyển sang thiết bị khác (webcam USB hoặc điện thoại khác). Trang này đã ngừng gửi hình.</div>
+            <button onClick={() => window.location.reload()}>Dùng lại điện thoại này làm camera phụ</button>
+          </>
         ) : ended === 4401 ? (
           <div className="error">Mã kết nối camera không đúng hoặc đã hết hạn. Hãy quét lại mã QR đang hiển thị trên máy tính.</div>
         ) : (

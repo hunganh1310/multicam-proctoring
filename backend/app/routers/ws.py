@@ -1,6 +1,7 @@
 """WebSocket: nhận khung hình từ camera thí sinh và đẩy sự kiện cho giám thị."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
@@ -25,10 +26,25 @@ router = APIRouter()
 WS_BAD_CAMERA = 4400
 WS_UNAUTHORIZED = 4401
 WS_SUBMITTED = 4409
+WS_REPLACED = 4410      # camera phụ đã được thay bằng một kết nối mới hơn (điện thoại <-> webcam USB)
+
+_closing: set[asyncio.Task] = set()  # giữ tham chiếu để task đóng kết nối không bị thu gom
+
+
+def _close_replaced(ws: WebSocket) -> None:
+    """Đóng kết nối camera phụ cũ ở nền: kết nối nửa mở có thể khiến bắt tay đóng chờ tới hàng chục giây."""
+    async def run() -> None:
+        try:
+            await ws.close(code=WS_REPLACED)
+        except Exception:  # noqa: BLE001 - kết nối cũ đã chết
+            pass
+    t = asyncio.create_task(run())
+    _closing.add(t)
+    t.add_done_callback(_closing.discard)
 
 
 def _authorize_camera(attempt_id: int, camera: str, token: str, ticket: str = "") -> Attempt | None:
-    """Camera phụ: `phone_token`. Camera chính: vé WS dùng một lần (`ticket`, đã qua kiểm tra SEB);
+    """Camera phụ: `phone_token` (điện thoại) hoặc vé WS (webcam USB mở ngay trong trang thi). Camera chính: vé WS dùng một lần (`ticket`, đã qua kiểm tra SEB);
     khi SEB_ENFORCE=false vẫn chấp nhận JWT thí sinh qua `token` (luồng dev cũ)."""
     return _authorize_camera_code(attempt_id, camera, token, ticket)[0]
 
@@ -40,7 +56,7 @@ def _authorize_camera_code(attempt_id: int, camera: str, token: str, ticket: str
         a = db.get(Attempt, attempt_id)
         if not a:
             return None, WS_UNAUTHORIZED
-        if camera == "side":
+        if camera == "side" and not ticket:
             ok = bool(token) and secrets.compare_digest(token, a.phone_token)
         elif ticket:
             ok = tickets.consume(ticket, attempt_id) == a.user_id
@@ -48,7 +64,7 @@ def _authorize_camera_code(attempt_id: int, camera: str, token: str, ticket: str
             try:
                 u = user_from_token(db, token)
             except HTTPException:
-                return None
+                return None, WS_UNAUTHORIZED
             ok = u.id == a.user_id
         else:
             ok = False
@@ -87,6 +103,14 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
         await ws.close(code=code)
         return
     proc = service.get_processor(attempt)
+    if camera == "side":
+        # Mỗi lúc chỉ một nguồn camera phụ: kết nối mới thay kết nối cũ để hai góc quay không trộn vào một bộ đệm
+        old = service.side_conns.get(attempt_id)
+        service.side_conns[attempt_id] = ws
+        if old is not None:
+            _close_replaced(old)
+        # Vé WS chỉ cấp cho trang thi -> webcam USB; điện thoại dùng phone_token
+        proc.side_source = "usb" if ticket else "phone"
     proc.set_connected(camera, True)
     if camera == "main":
         service.candidates.setdefault(attempt_id, set()).add(ws)
@@ -105,6 +129,8 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 break
+            if camera == "side" and service.side_conns.get(attempt_id) is not ws:
+                break  # đã bị thay bằng nguồn khác
             if msg.get("bytes") is not None:
                 data = msg["bytes"]
                 if is_audio_packet(data):
@@ -131,7 +157,10 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
     finally:
         if camera == "main":
             service.candidates.get(attempt_id, set()).discard(ws)
-        if service.find_processor(attempt_id) is proc:
+        replaced = camera == "side" and service.side_conns.get(attempt_id) is not ws
+        if camera == "side" and not replaced:
+            service.side_conns.pop(attempt_id, None)
+        if not replaced and service.find_processor(attempt_id) is proc:
             proc.set_connected(camera, False)
 
 

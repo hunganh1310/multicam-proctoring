@@ -44,6 +44,7 @@ class ProctorService:
         self.processors: dict[int, AttemptProcessor] = {}
         self.proctors: set[ProctorClient] = set()
         self.candidates: dict[int, set[WebSocket]] = {}
+        self.side_conns: dict[int, WebSocket] = {}  # kết nối camera phụ đang dùng của mỗi lượt thi
         self._lock = threading.Lock()
         self._live_task: asyncio.Task | None = None
 

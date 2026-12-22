@@ -29,7 +29,7 @@ export default function SebRequired({ onBack }: { onBack: () => void }) {
         <li>Nhận file cấu hình <code>.seb</code> của ca thi do giám thị gửi (qua email/hệ thống học tập của đơn vị tổ chức).</li>
         <li>Đóng các ứng dụng khác, sau đó <b>mở (nhấp đúp) file .seb</b>. SEB sẽ khởi động toàn màn hình và tự mở trang thi.</li>
         <li>Đăng nhập lại bằng tài khoản thí sinh, chọn ca thi và làm theo hướng dẫn kiểm tra thiết bị.</li>
-        <li>Chuẩn bị điện thoại có camera để quét mã QR làm camera phụ (mở bằng trình duyệt thường trên điện thoại, không cần SEB).</li>
+        <li>Chuẩn bị camera phụ: điện thoại để quét mã QR (mở bằng trình duyệt thường, không cần SEB), hoặc một webcam thứ hai cắm vào cổng USB của máy tính.</li>
       </ol>
       <p className="muted">
         Lưu ý: cho phép SEB dùng camera khi hệ điều hành hỏi quyền. Trên macOS, vào System Settings → Privacy &amp; Security → Camera

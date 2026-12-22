@@ -148,7 +148,9 @@ export const EVENT_LABELS: Record<string, string> = {
 }
 
 /** Tên hiển thị của camera trong danh sách camera của sự kiện. */
-export const CAMERA_LABELS: Record<string, string> = { main: 'webcam', side: 'điện thoại', mic: 'micro' }
+export const CAMERA_LABELS: Record<string, string> = { main: 'webcam', side: 'camera phụ', mic: 'micro' }
+/** Tên camera phụ theo nguồn đang dùng (`side_source` trong status); chưa biết → "Camera phụ". */
+export const sideLabel = (source?: string | null) => (source === 'usb' ? 'Webcam USB' : source === 'phone' ? 'Điện thoại' : 'Camera phụ')
 export const camLabel = (cams: string[]) => cams.map((c) => CAMERA_LABELS[c] ?? c).join(', ')
 
 export const fmtTime = (ts: number) => new Date(ts * 1000).toLocaleTimeString('vi-VN')

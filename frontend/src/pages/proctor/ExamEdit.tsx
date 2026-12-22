@@ -130,7 +130,7 @@ export default function ExamEdit() {
         </div>
         <div className="field"><label>Mô tả</label><textarea value={exam.description} onChange={(e) => setExam({ ...exam, description: e.target.value })} /></div>
         <div className="row">
-          <label className="option"><input type="checkbox" checked={exam.require_side_camera} onChange={(e) => setExam({ ...exam, require_side_camera: e.target.checked })} /> Bắt buộc camera điện thoại</label>
+          <label className="option"><input type="checkbox" checked={exam.require_side_camera} onChange={(e) => setExam({ ...exam, require_side_camera: e.target.checked })} /> Bắt buộc camera phụ (điện thoại hoặc webcam USB)</label>
           <label className="option"><input type="checkbox" checked={exam.shuffle_questions} onChange={(e) => setExam({ ...exam, shuffle_questions: e.target.checked })} /> Xáo trộn câu hỏi</label>
           <label className="option"><input type="checkbox" checked={exam.record_raw} onChange={(e) => setExam({ ...exam, record_raw: e.target.checked })} /> Ghi toàn bộ khung hình (thu dữ liệu đánh giá)</label>
           <span className="spacer" /><button onClick={saveInfo}>Lưu</button>

@@ -2,8 +2,10 @@ import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, uploadBlob } from '../../lib/api'
+import { listCameras, loadCameraPrefs, saveCameraPrefs, SideSource, streamDeviceId } from '../../lib/cameraPrefs'
 import { candidateSession } from '../../lib/candidateSession'
 import { snapshot, StreamerStats } from '../../lib/streamer'
+import UsbSideCamera from '../../components/UsbSideCamera'
 import { VideoView } from '../../components/VideoView'
 import Consent from './Consent'
 import AudioCheck, { AudioProfileInfo, useMic } from './AudioCheck'
@@ -24,6 +26,7 @@ export default function PreCheck() {
   const [stream, setStream] = useState<MediaStream>()
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [deviceId, setDeviceId] = useState<string>()
+  const [source, setSource] = useState<SideSource>(() => loadCameraPrefs(attemptId).source ?? 'phone')
   const [qr, setQr] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -53,8 +56,9 @@ export default function PreCheck() {
     candidateSession.ensure(attemptId, deviceId).then(async (s) => {
       if (cancelled) return
       setStream(s)
-      const all = await navigator.mediaDevices.enumerateDevices()
-      if (!cancelled) setDevices(all.filter((d) => d.kind === 'videoinput'))
+      if (loadCameraPrefs(attemptId).source === 'usb') void candidateSession.ensureSide(attemptId)
+      const cams = await listCameras()
+      if (!cancelled) setDevices(cams)
     }).catch((e) => { if (!cancelled) setErr('Không mở được webcam: ' + e.message) })
     const off = candidateSession.onStats(setStats)
     return () => { cancelled = true; off() }
@@ -69,6 +73,29 @@ export default function PreCheck() {
       nav(`/candidate/attempt/${attemptId}/exam`)
     }
   }, [info, qs, nav, attemptId])
+
+  // Cắm/rút webcam: cập nhật danh sách chọn
+  useEffect(() => {
+    const load = () => { if (candidateSession.stream) void listCameras().then(setDevices).catch(() => undefined) }
+    navigator.mediaDevices?.addEventListener('devicechange', load)
+    return () => navigator.mediaDevices?.removeEventListener('devicechange', load)
+  }, [])
+
+  function changeMain(id: string) {
+    // Chọn đúng webcam đang làm camera phụ: nhả nó ra để dùng làm webcam chính, camera phụ chọn lại sau
+    if (id === candidateSession.sideState.deviceId) {
+      candidateSession.stopSide()
+      saveCameraPrefs(attemptId, { sideId: undefined })
+    }
+    setDeviceId(id)
+  }
+
+  function changeSource(s: SideSource) {
+    setSource(s)
+    saveCameraPrefs(attemptId, { source: s })
+    if (s === 'phone') candidateSession.stopSide()
+    else void candidateSession.ensureSide(attemptId)
+  }
 
   async function verify() {
     if (!stream) return
@@ -120,7 +147,7 @@ export default function PreCheck() {
         <span className="step done">Đồng ý ghi hình, thu âm</span>
         <span className={'step ' + (info?.cameras.main ? 'done' : '')}>1. Webcam</span>
         <span className={'step ' + (info?.verified ? 'done' : '')}>2. Xác thực khuôn mặt</span>
-        <span className={'step ' + (info?.cameras.side ? 'done' : '')}>3. Camera điện thoại{info?.require_side_camera === false ? ' (tùy chọn)' : ''}</span>
+        <span className={'step ' + (info?.cameras.side ? 'done' : '')}>3. Camera phụ{info?.require_side_camera === false ? ' (tùy chọn)' : ''}</span>
         <span className={'step ' + (micOk && calibrated ? 'done' : '')}>4. Micro</span>
       </div>
       <div className="grid grid-2">
@@ -129,7 +156,7 @@ export default function PreCheck() {
           <VideoView stream={stream} label="Webcam" mirror />
           <div className="row" style={{ marginTop: 8 }}>
             {devices.length > 1 && (
-              <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)} style={{ maxWidth: 260 }}>
+              <select aria-label="Webcam chính diện" value={streamDeviceId(stream)} onChange={(e) => changeMain(e.target.value)} style={{ maxWidth: 260 }}>
                 {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || d.deviceId.slice(0, 8)}</option>)}
               </select>
             )}
@@ -143,7 +170,12 @@ export default function PreCheck() {
           {msg && <p className="success">{msg}</p>}
         </div>
         <div className="panel">
-          <h2>Camera phụ (điện thoại)</h2>
+          <h2>Camera phụ</h2>
+          <div className="row" role="radiogroup" aria-label="Loại camera phụ">
+            <label className="option"><input type="radio" name="side-source" checked={source === 'phone'} onChange={() => changeSource('phone')} /> Điện thoại (quét QR)</label>
+            <label className="option"><input type="radio" name="side-source" checked={source === 'usb'} onChange={() => changeSource('usb')} /> Webcam USB cắm vào máy tính</label>
+          </div>
+          {source === 'usb' ? <UsbSideCamera attemptId={attemptId} mainId={streamDeviceId(stream)} deskLine={info.desk_line} /> : (<>
           <p className="muted">Mở camera điện thoại, quét mã QR (điện thoại cần kết nối Internet: Wi-Fi hoặc 4G). Đặt điện thoại ở bên hông/phía sau, thấy được mặt bàn, hai tay và màn hình; cắm sạc và giữ trang camera luôn mở trên màn hình.</p>
           <div className="row">
             {qr && <img src={qr} alt="QR" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} />}
@@ -153,6 +185,7 @@ export default function PreCheck() {
               {isIpHost(info?.phone_url) && <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn "Nâng cao → Tiếp tục".</p>}
             </div>
           </div>
+          </>)}
         </div>
       </div>
       <AudioCheck attemptId={attemptId} profile={audioProfile} onSaved={setProfile} />

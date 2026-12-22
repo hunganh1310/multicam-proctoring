@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError } from '../../lib/api'
+import { loadCameraPrefs } from '../../lib/cameraPrefs'
 import { candidateSession } from '../../lib/candidateSession'
+import { useSideCamera } from '../../components/UsbSideCamera'
 import { VideoView } from '../../components/VideoView'
 import { LevelBar, useMic } from './AudioCheck'
 
@@ -32,6 +34,7 @@ export default function ExamRoom() {
   /** Đáp án chưa lưu được (bị 409 PAUSED / lỗi mạng) → gửi lại khi tiếp tục. */
   const pending = useRef<Record<number, number>>({})
   const { state: mic, db } = useMic()
+  const side = useSideCamera()
 
   const setPaused = useCallback((p: PauseInfo | null) => { pausedRef.current = p; setPausedState(p) }, [])
 
@@ -94,7 +97,11 @@ export default function ExamRoom() {
 
   useEffect(() => {
     void loadPaper()
-    candidateSession.ensure(attemptId).then(setStream).catch((e) => setErr('Webcam: ' + e.message))
+    candidateSession.ensure(attemptId).then((s) => {
+      setStream(s)
+      // Tải lại trang giữa giờ thi: mở lại webcam USB nếu đang dùng làm camera phụ
+      if (loadCameraPrefs(attemptId).source === 'usb') void candidateSession.ensureSide(attemptId)
+    }).catch((e) => setErr('Webcam: ' + e.message))
     const off = candidateSession.onMessage((m) => {
       if (m.type === 'warning') {
         setWarning(m.message)
@@ -208,6 +215,8 @@ export default function ExamRoom() {
           <div className="timer" style={{ color: remaining < 60 ? 'var(--danger)' : undefined }}>{mm}:{ss}</div>
           <p className="muted">Đã trả lời {done}/{qs.length}{nPending > 0 ? ` · ${nPending} chưa lưu` : ''}</p>
           <VideoView stream={stream} label="Bạn" mirror />
+          {side.stream && <div style={{ marginTop: 8 }}><VideoView stream={side.stream} label="Camera phụ" /></div>}
+          {side.error && <p className="error" style={{ fontSize: 13 }}>{side.error}</p>}
           <div className="row" style={{ marginTop: 8 }}>
             <span className="muted" style={{ fontSize: 12 }}>Micro</span>
             <div style={{ flex: 1 }}><LevelBar db={mic?.active ? db : -100} /></div>

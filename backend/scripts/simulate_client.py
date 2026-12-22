@@ -254,6 +254,7 @@ def main() -> None:
     ap.add_argument("--exam", type=int, default=1)
     ap.add_argument("--main", required=True, help="file video hoặc chỉ số webcam")
     ap.add_argument("--side", default=None)
+    ap.add_argument("--side-usb", action="store_true", help="camera phụ kiểu webcam USB (vé WS) thay vì điện thoại (phone token)")
     ap.add_argument("--side-offset", type=float, default=0.0, help="side bắt đầu sau main bao nhiêu giây")
     ap.add_argument("--fps", type=float, default=None, help="ghi đè capture_hz của server (mặc định lấy từ hello, 5 Hz)")
     ap.add_argument("--width", type=int, default=512, help="chiều rộng ảnh gửi (bậc mặc định 512 px)")
@@ -320,7 +321,10 @@ def main() -> None:
     threads = [threading.Thread(target=stream, args=(f"{ws_base}/ws/cam/{aid}/main?{main_q}", a.main, *args_common, 0,
                                                      a.loop, "main", a.width, a.quality, audio))]
     if a.side:
-        threads.append(threading.Thread(target=stream, args=(f"{ws_base}/ws/cam/{aid}/side?token={phone_token}", a.side,
+        side_q = f"token={phone_token}"
+        if a.side_usb:
+            side_q = f"ticket={http.post(f'/api/candidate/attempts/{aid}/ws-ticket').raise_for_status().json()['ticket']}"
+        threads.append(threading.Thread(target=stream, args=(f"{ws_base}/ws/cam/{aid}/side?{side_q}", a.side,
                                                              *args_common, max(0.0, a.side_offset), a.loop, "side",
                                                              a.width, a.quality)))
     for t in threads:

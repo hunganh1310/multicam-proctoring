@@ -40,7 +40,9 @@ Cùng header `struct "<4sIdHH"` (20 byte), payload là **μ-law G.711 8 bit** (c
 ## WS camera `/ws/cam/{attempt_id}/{main|side}`
 
 Xác thực qua query:
-- `side` (điện thoại): `?token=<phone_token>` (không SEB).
+- `side` từ điện thoại: `?token=<phone_token>` (không SEB).
+- `side` từ webcam USB (mở ngay trong trang thi, cùng trình duyệt với webcam chính): `?ticket=<vé>`, cùng loại vé với `main`. Server suy ra nguồn từ cách xác thực: vé → `usb`, `phone_token` → `phone`.
+- Mỗi lượt thi chỉ một kết nối `side`: kết nối mới thay kết nối cũ, kết nối cũ bị đóng với mã `4410` (client dừng hẳn, không tự giành lại); không phát `CAMERA_LOST` khi thay.
 - `main` (webcam trong SEB): `?ticket=<vé>` lấy từ `POST /api/candidate/attempts/{id}/ws-ticket` (vé dùng một lần, hết hạn 60 s, chỉ cấp khi request qua kiểm tra SEB). Khi `PROCTOR_SEB_ENFORCE=false` vẫn nhận `?token=<JWT thí sinh>` (luồng dev cũ).
 - Từ chối: server **accept() rồi mới đóng** (để trình duyệt nhận được mã, không chỉ thấy 1006): `4400` (camera không hợp lệ), `4401` (sai xác thực / không có lượt thi), `4409` (lượt thi đã nộp — chỉ báo sau khi xác thực đúng). WS giám thị sai token cũng accept rồi đóng `4401`.
 
@@ -92,7 +94,7 @@ Mỗi mẫu: `offset = ts − (t0 + t1)/2`, RTT = `t1 − t0`. Lấy trung vị 
 - client → server: `{"type":"subscribe","attempts":[id...],"full_rate":[id...]}` (lưới 1 fps, thí sinh đang xem 5 fps); `ping`.
 - server → client (text JSON, trường `type`):
   `alert` (sự kiện mới, có `event_id`, `label`, `severity`, `cameras` — sự kiện âm thanh là `["mic"]`, `confirmed_multi_view`, ảnh), `alert_end`, `evidence` (`clip`, **`audio`** = đường dẫn WAV, có thể null), `status`, `camera` (kết nối/mất), `verify` (độ tương đồng khuôn mặt), **`pause`** `{attempt_id, reason, pause_count, manual_resume, message, paused_total_s}`, **`resume`** `{attempt_id, pause_count, by, paused_total_s}`.
-- `status` gồm: `active`, `connected`, `fps` {cam}, `skew` {side: `mean_abs_ms`, `max_abs_ms`, `median_abs_ms`, `n`}, **`sync`** {`capture_hz`, `tolerance_ms`, `median_skew_ms`}, **`kbps`** {cam: băng thông nhận đo ở server}, **`client_stats`** {cam: `tier`, `dropped`, `kbps`, `ts`} (bỏ khi cũ hơn 30 s), `live`, `risk`, `latency_ms`, `features`, `baseline`, **`paused`**, **`pause_count`**, **`pause_reason`**, **`pause_manual`**, **`paused_total_s`** (gồm cả lần dừng đang diễn ra), **`audio`** {`db`, `speech`, `vad_ratio`, `noise_db`, `speech_db`, `loud_db`, `speech_loud_db`, `receiving`, `kbps`, `vad`}. Cũng trả qua `GET /api/attempts/{id}/live`.
+- `status` gồm: `active`, `connected`, `side_source` (`phone` | `usb` | null, cũng có trong `info`), `fps` {cam}, `skew` {side: `mean_abs_ms`, `max_abs_ms`, `median_abs_ms`, `n`}, **`sync`** {`capture_hz`, `tolerance_ms`, `median_skew_ms`}, **`kbps`** {cam: băng thông nhận đo ở server}, **`client_stats`** {cam: `tier`, `dropped`, `kbps`, `ts`} (bỏ khi cũ hơn 30 s), `live`, `risk`, `latency_ms`, `features`, `baseline`, **`paused`**, **`pause_count`**, **`pause_reason`**, **`pause_manual`**, **`paused_total_s`** (gồm cả lần dừng đang diễn ra), **`audio`** {`db`, `speech`, `vad_ratio`, `noise_db`, `speech_db`, `loud_db`, `speech_loud_db`, `receiving`, `kbps`, `vad`}. Cũng trả qua `GET /api/attempts/{id}/live`.
 - server → client (nhị phân): ảnh xem trực tiếp `struct "<IB"` (attempt_id uint32, camera index 0=main 1=side) + JPEG.
 
 Thí sinh nhận nhắc nhở chung `{"type":"warning","message"}` khi có alert (không lộ chi tiết luật).

@@ -63,6 +63,7 @@ def _attempt_info(a: Attempt) -> dict:
         "capture_hz": get_settings().effective_capture_hz,
         "seb_enforce": get_settings().seb_enforce,
         "cameras": p.connected if p else {"main": False, "side": False},
+        "side_source": p.side_source if p else None,
         "remaining_s": _remaining(a),
         "paused": a.paused_at is not None,
         "pause_reason": (p.monitor.pause_reason if p and p.monitor.paused else ("LOUD_NOISE" if a.paused_at else None)),
@@ -179,7 +180,7 @@ def start_attempt(attempt_id: int, request: Request, db: Session = Depends(get_d
         if not p.connected["main"]:
             raise HTTPException(400, "Chưa kết nối webcam")
         if a.exam.require_side_camera and not p.connected["side"]:
-            raise HTTPException(400, "Chưa kết nối camera điện thoại")
+            raise HTTPException(400, "Chưa kết nối camera phụ")
         a.status = AttemptStatus.in_progress
         a.started_at = datetime.now(timezone.utc)
         db.commit()
@@ -289,7 +290,7 @@ def set_audio_profile(attempt_id: int, request: Request, body: AudioProfileIn, d
 
 @router.post("/candidate/attempts/{attempt_id}/ws-ticket")
 def ws_ticket(attempt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
-    """Vé dùng một lần (60 s) để mở WS camera chính `?ticket=` — đã qua kiểm tra SEB."""
+    """Vé dùng một lần (60 s) để mở WS camera chính hoặc camera phụ USB `?ticket=` — đã qua kiểm tra SEB."""
     a = _own_attempt(db, attempt_id, user, request)
     if a.status == AttemptStatus.submitted:
         raise HTTPException(409, "Bạn đã nộp bài")

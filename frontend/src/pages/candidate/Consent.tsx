@@ -40,8 +40,8 @@ export default function Consent({ attemptId, examTitle, requireSide, onDone, onC
       <p>Trước khi kiểm tra thiết bị, vui lòng đọc kỹ cách hệ thống thu và xử lý hình ảnh, âm thanh của bạn:</p>
       <ul className="guide">
         <li>
-          <b>Camera được dùng:</b> webcam của máy tính (chính diện) và camera điện thoại đặt bên hông/phía sau
-          (quan sát mặt bàn, hai tay, màn hình){requireSide === false ? ' – camera điện thoại là tùy chọn với ca thi này' : ''}.
+          <b>Camera được dùng:</b> webcam của máy tính (chính diện) và camera phụ (điện thoại hoặc webcam USB thứ hai) đặt bên hông/phía sau
+          (quan sát mặt bàn, hai tay, màn hình){requireSide === false ? ' – camera phụ là tùy chọn với ca thi này' : ''}.
         </li>
         <li>
           <b>Micro:</b> micro của máy tính được thu liên tục trong giờ thi (bắt buộc) và gửi về máy chủ để phát hiện

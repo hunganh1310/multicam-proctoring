@@ -89,5 +89,11 @@ Quyết định người dùng: CV tập trung **đầu, mắt (hướng nhìn),
 | 11 | Frontend: thu mic + μ-law theo lưới, hiệu chỉnh âm thanh, lớp phủ tạm dừng, nghe clip, nhãn sự kiện mới, đồng ý có micro | frontend | 6, 10 | [x] npm run build; μ-law khớp 65536/65536 giá trị; gói AUD1 đúng lưới; backend nhận audio.receiving=true. Chưa thử mic thật/SEB, nhánh tạm dừng chưa E2E |
 | 12 | Kiểm chứng E2E + cập nhật báo cáo | e2e-verifier, report-writer | 9–11 | [~] E2E backend PASS (dev + production cục bộ, SEB giả lập header); UI chưa xem bằng trình duyệt; báo cáo đã cập nhật (nhánh report/home-exam-update) |
 
+## Đợt 4 — Camera phụ bằng webcam USB (người dùng yêu cầu 16/12/2026)
+
+| # | Việc | Trạng thái |
+|---|---|---|
+| 13 | Chọn camera phụ: điện thoại (QR) hoặc webcam USB cắm vào máy tính; webcam USB chạy trong trang thi, dùng vé WS, đặt mép bàn ngay trên PreCheck; mỗi lúc một nguồn (4410) | [x] 82 test pass, npm run build; Edge + 2 webcam giả lập: 5 fps mỗi camera, lệch trung vị ~2 ms, đổi nguồn USB ↔ điện thoại, tải lại trang, rút/cắm lại (giả lập sự kiện). Chưa thử webcam USB thật và SEB thật |
+
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).
