@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, apiFetch, uploadBlob, User } from '../../lib/api'
+import { api, apiFetch, Candidate, uploadBlob } from '../../lib/api'
+import { cleanUsername, newCandidateProblem } from '../../lib/candidateRules'
 
 interface Question { id?: number; text: string; options: string[]; correct_index: number }
 interface Exam {
@@ -17,8 +18,12 @@ export default function ExamEdit() {
   const nav = useNavigate()
   const [exam, setExam] = useState<Exam>()
   const [qs, setQs] = useState<Question[]>([])
-  const [cands, setCands] = useState<User[]>([])
+  const [cands, setCands] = useState<Candidate[]>() // undefined = chưa tải được
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [savedIds, setSavedIds] = useState<Set<number>>(new Set()) // danh sách đã lưu trên server
+  const [candBusy, setCandBusy] = useState(false)
+  // Thông báo riêng của mục Thí sinh: mục này ở cuối trang, thông báo chung ở đầu trang sẽ bị khuất
+  const [candMsg, setCandMsg] = useState<{ ok: boolean; text: string }>()
   const [newC, setNewC] = useState({ username: '', password: '', full_name: '' })
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -26,10 +31,12 @@ export default function ExamEdit() {
   const [quitPw, setQuitPw] = useState('')
   const [sebBusy, setSebBusy] = useState(false)
 
+  const loadCands = () => api<Candidate[]>('/api/candidates').then((c) => { setCands(c); setCandMsg(undefined) })
+    .catch((e) => setCandMsg({ ok: false, text: 'Không tải được danh sách thí sinh: ' + e.message }))
   const load = async () => {
     const e = await api<Exam>(`/api/exams/${examId}`)
-    setExam(e); setQs(e.questions); setSelected(new Set(e.candidate_ids)); setSebKey(e.seb_config_key ?? '')
-    setCands(await api<User[]>('/api/candidates'))
+    setExam(e); setQs(e.questions); setSelected(new Set(e.candidate_ids)); setSavedIds(new Set(e.candidate_ids)); setSebKey(e.seb_config_key ?? '')
+    await loadCands()
   }
   useEffect(() => { load().catch((e) => setErr(e.message)) }, [examId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -93,23 +100,41 @@ export default function ExamEdit() {
   async function importFile(f: File) {
     await uploadBlob(`/api/exams/${examId}/questions/import`, f, f.name).then((r) => { setQs(r); flash(`Đã nhập, tổng ${r.length} câu`) }).catch(fail)
   }
-  async function saveCandidates() {
-    await api(`/api/exams/${examId}/candidates`, { method: 'PUT', json: [...selected] }).then(() => flash('Đã cập nhật danh sách thí sinh')).catch(fail)
+  async function candAction(action: () => Promise<string>) {
+    setCandBusy(true); setCandMsg(undefined)
+    try { setCandMsg({ ok: true, text: await action() }) } catch (e: any) { setCandMsg({ ok: false, text: e.message }) } finally { setCandBusy(false) }
   }
-  async function addCandidate() {
-    await api<User>('/api/candidates', { method: 'POST', json: newC }).then((u) => {
-      setCands((c) => [...c, u]); setSelected((s) => new Set(s).add(u.id)); setNewC({ username: '', password: '', full_name: '' })
-    }).catch(fail)
+  const saveCandidates = () => candAction(async () => {
+    const sent = [...selected]
+    const r = await api<{ candidate_ids: number[] }>(`/api/exams/${examId}/candidates`, { method: 'PUT', json: sent })
+    const saved = new Set(r.candidate_ids)
+    setSavedIds(saved)
+    // Bỏ tích thí sinh server không nhận (đã bị xóa ở nơi khác), giữ các ô vừa tích thêm trong lúc lưu
+    setSelected((s) => new Set([...s].filter((uid) => saved.has(uid) || !sent.includes(uid))))
+    return `Đã lưu danh sách: ${saved.size} thí sinh`
+  })
+  const addCandidate = (ev: FormEvent) => {
+    ev.preventDefault()
+    const problem = newCandidateProblem(newC)
+    if (problem) { setCandMsg({ ok: false, text: problem }); return }
+    candAction(async () => {
+      const u = await api<Candidate>('/api/candidates', { method: 'POST', json: { ...newC, full_name: newC.full_name.trim() } })
+      setCands((c) => c && [...c, u]); setSelected((s) => new Set(s).add(u.id)); setNewC({ username: '', password: '', full_name: '' })
+      return `Đã tạo tài khoản ${u.username}`
+    })
   }
-  async function uploadPhoto(uid: number, f: File) {
-    await uploadBlob<User>(`/api/candidates/${uid}/photo`, f, f.name).then((u) => { setCands((c) => c.map((x) => (x.id === uid ? u : x))); flash('Đã đăng ký ảnh khuôn mặt') }).catch(fail)
-  }
+  const uploadPhoto = (uid: number, f: File) => candAction(async () => {
+    const u = await uploadBlob<Candidate>(`/api/candidates/${uid}/photo`, f, f.name)
+    setCands((c) => c?.map((x) => (x.id === uid ? u : x)))
+    return `Đã đăng ký ảnh khuôn mặt cho ${u.username}`
+  })
   async function remove() {
     if (!confirm('Xóa ca thi này cùng toàn bộ bài làm và sự kiện?')) return
     await api(`/api/exams/${examId}`, { method: 'DELETE' }).then(() => nav('/proctor')).catch(fail)
   }
 
   if (!exam) return <p className="muted">{err || 'Đang tải…'}</p>
+  const candsDirty = selected.size !== savedIds.size || [...selected].some((uid) => !savedIds.has(uid))
   const setQ = (i: number, patch: Partial<Question>) => setQs((arr) => arr.map((q, j) => (j === i ? { ...q, ...patch } : q)))
 
   return (
@@ -196,8 +221,17 @@ export default function ExamEdit() {
       </div>
 
       <div className="panel">
-        <div className="row"><h2 style={{ marginRight: 'auto' }}>Thí sinh ({selected.size})</h2><button onClick={saveCandidates}>Lưu danh sách</button></div>
-        <table>
+        <div className="row">
+          <h2 style={{ marginRight: 'auto' }}>Thí sinh ({selected.size})</h2>
+          <Link to="/proctor/candidates">Quản lý thí sinh</Link>
+          <button onClick={saveCandidates} disabled={candBusy || !candsDirty}>Lưu danh sách</button>
+        </div>
+        <p className="muted">Tích chọn thí sinh được dự thi rồi bấm "Lưu danh sách".</p>
+        {candsDirty && <p><span className="badge warn">Chưa lưu danh sách: thí sinh chưa thấy ca thi</span></p>}
+        {candMsg && <p className={candMsg.ok ? 'success' : 'error'}>{candMsg.text}</p>}
+        {!cands && (candMsg ? <button className="small ghost" onClick={loadCands}>Thử lại</button> : <p className="muted">Đang tải danh sách thí sinh…</p>)}
+        {cands && !cands.length && <p className="muted">Chưa có thí sinh nào. Thêm nhanh ở bên dưới, thêm ở trang <Link to="/proctor/candidates">Quản lý thí sinh</Link>, hoặc để thí sinh tự đăng ký ở trang đăng nhập.</p>}
+        {cands && cands.length > 0 && <table>
           <thead><tr><th></th><th>Tài khoản</th><th>Họ tên</th><th>Ảnh tham chiếu</th></tr></thead>
           <tbody>
             {cands.map((c) => (
@@ -206,19 +240,23 @@ export default function ExamEdit() {
                   const s = new Set(selected); e.target.checked ? s.add(c.id) : s.delete(c.id); setSelected(s)
                 }} /></td>
                 <td>{c.username}</td><td>{c.full_name}</td>
-                <td className="row">{c.has_face ? <span className="badge ok">Đã có</span> : <span className="badge">Chưa có</span>}
-                  <label className="muted" style={{ cursor: 'pointer', margin: 0 }}>Tải ảnh…<input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && uploadPhoto(c.id, e.target.files[0])} /></label>
-                </td>
+                <td><div className="row">{c.has_face ? <span className="badge ok">Đã có</span> : <span className="badge">Chưa có</span>}
+                  <label className="muted" style={{ cursor: candBusy ? 'not-allowed' : 'pointer', margin: 0 }}>Tải ảnh…<input type="file" accept="image/*" hidden disabled={candBusy} onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    e.target.value = '' // cho phép chọn lại đúng file vừa lỗi
+                    if (f) uploadPhoto(c.id, f)
+                  }} /></label>
+                </div></td>
               </tr>
             ))}
           </tbody>
-        </table>
-        <div className="row" style={{ marginTop: 12 }}>
-          <input placeholder="Tài khoản" value={newC.username} onChange={(e) => setNewC({ ...newC, username: e.target.value })} style={{ maxWidth: 160 }} />
-          <input placeholder="Mật khẩu" value={newC.password} onChange={(e) => setNewC({ ...newC, password: e.target.value })} style={{ maxWidth: 160 }} />
+        </table>}
+        {cands && <form className="row" style={{ marginTop: 12 }} onSubmit={addCandidate}>
+          <input placeholder="Tên đăng nhập" autoComplete="off" spellCheck={false} value={newC.username} onChange={(e) => setNewC({ ...newC, username: cleanUsername(e.target.value) })} style={{ maxWidth: 160 }} />
+          <input placeholder="Mật khẩu (từ 6 ký tự)" autoComplete="off" spellCheck={false} value={newC.password} onChange={(e) => setNewC({ ...newC, password: e.target.value })} style={{ maxWidth: 160 }} />
           <input placeholder="Họ tên" value={newC.full_name} onChange={(e) => setNewC({ ...newC, full_name: e.target.value })} style={{ maxWidth: 220 }} />
-          <button className="ghost" onClick={addCandidate} disabled={!newC.username || !newC.password}>+ Thêm thí sinh</button>
-        </div>
+          <button type="submit" className="ghost" disabled={candBusy}>+ Thêm thí sinh</button>
+        </form>}
       </div>
     </div>
   )

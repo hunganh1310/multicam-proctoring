@@ -109,5 +109,11 @@ Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1*
 - [ ] Báo cáo: bỏ phần chỉ số, đổi ca 11 thành "Đạt", cập nhật luật tay và 86 test. **Chờ đồng bộ với bản người dùng đang sửa trên Overleaf** rồi mới sửa `report/`.
 - [ ] Người dùng: tạo AWS/Vercel theo `DEPLOY.md`; thử SEB thật, micro thật, điện thoại thật.
 
+## Đợt 6 — Quản lý thí sinh (người dùng yêu cầu 25/12/2026)
+
+- [x] Trang `/proctor/candidates` + `PUT`/`DELETE /api/candidates/{id}`: xem, tìm, thêm, sửa họ tên, đặt lại mật khẩu, tải ảnh, xoá (kèm bài làm, bằng chứng, ảnh khuôn mặt; chặn khi đang làm bài). JWT kèm username để token của tài khoản đã xoá không dùng được cho tài khoản mới trùng id (mọi người phải đăng nhập lại sau khi cập nhật). Kiểm chứng: 93 test pass, `npm run build`, chạy server thật với mô hình CV + Edge headless.
+- [ ] Lượt thi bị bỏ dở vẫn ở `in_progress` sau khi hết giờ (server không tự nộp), nên không xoá được thí sinh đó. Chờ người dùng quyết định.
+- [ ] CI (GitHub Actions chạy pytest + build frontend). Chờ người dùng quyết định.
+
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).

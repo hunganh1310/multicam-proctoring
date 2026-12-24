@@ -11,6 +11,7 @@ import ExamRoom from './pages/candidate/ExamRoom'
 import PhoneCam from './pages/phone/PhoneCam'
 import ProctorHome from './pages/proctor/Home'
 import ExamEdit from './pages/proctor/ExamEdit'
+import Candidates from './pages/proctor/Candidates'
 import Monitor from './pages/proctor/Monitor'
 import AttemptView from './pages/proctor/AttemptView'
 
@@ -24,10 +25,18 @@ function Guard({ role, children }: { role: 'candidate' | 'proctor'; children: JS
 function TopBar() {
   const s = getSession()
   const nav = useNavigate()
+  const loc = useLocation()
   if (!s) return null
+  const onCandidates = loc.pathname.startsWith('/proctor/candidates')
   return (
     <header className="topbar">
       <Link to={s.user.role === 'proctor' ? '/proctor' : '/candidate'} className="brand">ProctorCam</Link>
+      {s.user.role === 'proctor' && (
+        <nav>
+          <Link to="/proctor" className={onCandidates ? undefined : 'active'}>Ca thi</Link>
+          <Link to="/proctor/candidates" className={onCandidates ? 'active' : undefined}>Thí sinh</Link>
+        </nav>
+      )}
       <span className="muted">{s.user.full_name || s.user.username} · {s.user.role === 'proctor' ? 'Giám thị' : 'Thí sinh'}</span>
       <button className="ghost" onClick={() => { setSession(null); nav('/login') }}>Đăng xuất</button>
     </header>
@@ -56,6 +65,7 @@ export default function App() {
               <Route path="/candidate/attempt/:id/check" element={<Guard role="candidate"><PreCheck /></Guard>} />
               <Route path="/candidate/attempt/:id/exam" element={<Guard role="candidate"><ExamRoom /></Guard>} />
               <Route path="/proctor" element={<Guard role="proctor"><ProctorHome /></Guard>} />
+              <Route path="/proctor/candidates" element={<Guard role="proctor"><Candidates /></Guard>} />
               <Route path="/proctor/exam/:id" element={<Guard role="proctor"><ExamEdit /></Guard>} />
               <Route path="/proctor/exam/:id/monitor" element={<Guard role="proctor"><Monitor /></Guard>} />
               <Route path="/proctor/attempt/:id" element={<Guard role="proctor"><AttemptView /></Guard>} />

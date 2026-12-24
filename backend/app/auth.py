@@ -39,6 +39,7 @@ def create_token(user: User) -> str:
     s = get_settings()
     payload = {
         "sub": str(user.id),
+        "username": user.username,
         "role": user.role.value,
         "exp": int(time.time()) + s.token_ttl_hours * 3600,
     }
@@ -53,9 +54,11 @@ def decode_token(token: str) -> dict:
 
 
 def user_from_token(db: Session, token: str) -> User:
+    """Người dùng của token. SQLite cấp lại id của tài khoản đã xoá cho tài khoản mới, nên id khớp là chưa đủ:
+    username trong token phải khớp (token cũ không có username cũng bị từ chối, chỉ cần đăng nhập lại)."""
     data = decode_token(token)
     user = db.get(User, int(data["sub"]))
-    if not user:
+    if not user or data.get("username") != user.username:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Người dùng không tồn tại")
     return user
 
