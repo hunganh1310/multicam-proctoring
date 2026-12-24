@@ -418,3 +418,212 @@ def test_monitoring_resumes_after_server_restart(client, monkeypatch):
             assert service.find_processor(aid).active is True
     finally:
         service.end_attempt(aid)
+
+
+# ---------------------------------------------------------------- quản lý thí sinh (CRUD của giám thị)
+def _new_candidate(client, hp, username: str) -> dict:
+    r = client.post("/api/candidates", json={"username": username, "password": "matkhau1", "full_name": "Nguyễn A"}, headers=hp)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _login_status(client, username: str, password: str) -> int:
+    return client.post("/api/auth/login", json={"username": username, "password": password}).status_code
+
+
+def _auth(client, username: str, password: str = "matkhau1") -> dict:
+    r = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_candidate_create_validation(client):
+    hp = login(client, "t_proctor")
+    c = _new_candidate(client, hp, "crud_new")
+    try:
+        assert c["username"] == "crud_new" and c["role"] == "candidate" and c["has_face"] is False
+        assert (c["n_exams"], c["n_attempts"], c["in_progress"]) == (0, 0, False) and c["created_at"]
+        ok = {"username": "crud_new2", "password": "matkhau1"}
+        assert client.post("/api/candidates", json={**ok, "username": "crud_new"}, headers=hp).status_code == 409
+        for bad in ({"username": "ab"}, {"username": "Có Dấu"}, {"password": "123"}, {"full_name": "x" * 129}):
+            assert client.post("/api/candidates", json={**ok, **bad}, headers=hp).status_code == 422, bad
+    finally:
+        assert client.delete(f"/api/candidates/{c['id']}", headers=hp).status_code == 200
+
+
+def test_candidate_list_counts(client):
+    from app.models import AttemptStatus
+
+    hp = login(client, "t_proctor")
+    a, b = _new_candidate(client, hp, "crud_cnt_a"), _new_candidate(client, hp, "crud_cnt_b")
+    with SessionLocal() as db:
+        proctor_id = db.query(User).filter_by(username="t_proctor").one().id
+        exams = [Exam(title=f"CRUD {i}", created_by=proctor_id) for i in range(3)]
+        for e in exams:
+            e.candidates.append(ExamCandidate(user_id=a["id"]))
+        db.add_all(exams)
+        db.flush()
+        db.add_all([
+            Attempt(exam_id=exams[0].id, user_id=a["id"], phone_token="c0", status=AttemptStatus.submitted),
+            Attempt(exam_id=exams[1].id, user_id=a["id"], phone_token="c1", status=AttemptStatus.in_progress),
+        ])
+        db.commit()
+        exam_ids = [e.id for e in exams]
+    try:
+        rows = {x["id"]: x for x in client.get("/api/candidates", headers=hp).json()}
+        assert all(x["role"] == "candidate" for x in rows.values())
+        ra, rb = rows[a["id"]], rows[b["id"]]
+        assert (ra["n_exams"], ra["n_attempts"], ra["in_progress"]) == (3, 2, True)
+        assert (rb["n_exams"], rb["n_attempts"], rb["in_progress"]) == (0, 0, False)
+        # PUT trả cùng số đếm với danh sách
+        r = client.put(f"/api/candidates/{a['id']}", json={"full_name": "Nguyễn A"}, headers=hp)
+        assert r.json() == ra
+    finally:
+        for eid in exam_ids:
+            assert client.delete(f"/api/exams/{eid}", headers=hp).status_code == 200
+        for c in (a, b):
+            assert client.delete(f"/api/candidates/{c['id']}", headers=hp).status_code == 200
+
+
+def test_candidate_update_name_and_password(client):
+    hp = login(client, "t_proctor")
+    c = _new_candidate(client, hp, "crud_edit")
+    url = f"/api/candidates/{c['id']}"
+    try:
+        r = client.put(url, json={"full_name": "  Trần B ", "username": "doi_ten"}, headers=hp)
+        assert r.status_code == 200 and r.json()["full_name"] == "Trần B"
+        assert r.json()["username"] == "crud_edit"                       # tên đăng nhập không đổi được
+        assert client.put(url, json={"full_name": "Trần B", "password": None}, headers=hp).status_code == 200
+        assert _login_status(client, "crud_edit", "matkhau1") == 200     # không gửi/null -> giữ mật khẩu
+        for bad in ({"full_name": "   "}, {"full_name": "x" * 129}, {"full_name": "B", "password": "123"}, {}):
+            assert client.put(url, json=bad, headers=hp).status_code == 422, bad
+        assert client.put(url, json={"full_name": "Trần B", "password": "matkhau2"}, headers=hp).status_code == 200
+        assert _login_status(client, "crud_edit", "matkhau1") == 401
+        assert _login_status(client, "crud_edit", "matkhau2") == 200
+    finally:
+        assert client.delete(url, headers=hp).status_code == 200
+
+
+def test_candidate_api_permissions(client):
+    hp, hc = login(client, "t_proctor"), login(client, "t_cand")
+    with SessionLocal() as db:
+        pid = db.query(User).filter_by(username="t_proctor").one().id
+        cid = db.query(User).filter_by(username="t_cand").one().id
+    # tài khoản giám thị và id không tồn tại: đều coi như không có thí sinh này
+    for uid in (pid, 999999):
+        for r in (client.put(f"/api/candidates/{uid}", json={"full_name": "X", "password": "matkhau9"}, headers=hp),
+                  client.delete(f"/api/candidates/{uid}", headers=hp)):
+            assert r.status_code == 404 and r.json()["detail"] == "Không tìm thấy thí sinh"
+    login(client, "t_proctor")  # mật khẩu giám thị không đổi
+    for h, code in ((hc, 403), ({}, 401)):
+        assert client.get("/api/candidates", headers=h).status_code == code
+        assert client.post("/api/candidates", json={"username": "crud_x", "password": "matkhau1"}, headers=h).status_code == code
+        assert client.put(f"/api/candidates/{cid}", json={"full_name": "X"}, headers=h).status_code == code
+        assert client.delete(f"/api/candidates/{cid}", headers=h).status_code == code
+
+
+def test_candidate_delete_blocked_then_cleans_everything(client, monkeypatch):
+    from app.models import Answer, AttemptStatus, Question
+    from app.streaming.service import service
+
+    monkeypatch.setattr(service, "loop", None)
+    s = get_settings()
+    hp = login(client, "t_proctor")
+    c = _new_candidate(client, hp, "crud_del")
+    uid, url = c["id"], f"/api/candidates/{c['id']}"
+    with SessionLocal() as db:
+        e = Exam(title="CRUD xoá", created_by=db.query(User).filter_by(username="t_proctor").one().id)
+        e.questions.append(Question(text="Câu", options=["a", "b"], correct_index=0))
+        e.candidates.append(ExamCandidate(user_id=uid))
+        db.add(e)
+        db.commit()
+        eid, qid = e.id, e.questions[0].id
+    aid = client.post(f"/api/me/exams/{eid}/attempt", headers=_auth(client, "crud_del")).json()["attempt_id"]
+    # file của thí sinh, và thư mục của lượt thi khác có tên gần giống (không được xoá nhầm)
+    mine = [s.faces_dir / f"user_{uid}.jpg", s.faces_dir / f"user_{uid}_self.jpg",
+            s.evidence_dir / f"attempt_{aid}" / "clip1" / "0000.jpg",
+            s.recordings_dir / f"attempt_{aid}_20260101_080000" / "main" / "0000001.jpg",
+            s.recordings_dir / f"attempt_{aid}_20260101_090000" / "main.csv"]
+    others = [s.faces_dir / f"user_{uid}0.jpg", s.evidence_dir / f"attempt_{aid}0" / "a.jpg",
+              s.recordings_dir / f"attempt_{aid}0_20260101_080000" / "main.csv"]
+    for p in mine + others:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    try:
+        with SessionLocal() as db:
+            a = db.get(Attempt, aid)
+            a.status = AttemptStatus.in_progress
+            a.answers.append(Answer(question_id=qid, choice=0))
+            a.events.append(Event(type="PHONE", start_ts=1.0, alert_ts=1.0))
+            db.commit()
+        r = client.delete(url, headers=hp)
+        assert r.status_code == 409 and "đang làm bài" in r.json()["detail"]
+        assert service.find_processor(aid) is not None and all(p.exists() for p in mine)  # chưa đụng gì
+
+        with SessionLocal() as db:
+            db.get(Attempt, aid).status = AttemptStatus.checking
+            db.commit()
+        r = client.delete(url, headers=hp)
+        assert r.status_code == 200 and r.json() == {"ok": True}
+        assert service.find_processor(aid) is None
+        with SessionLocal() as db:
+            assert db.get(User, uid) is None
+            assert db.query(ExamCandidate).filter_by(user_id=uid).count() == 0
+            assert db.query(Attempt).filter_by(user_id=uid).count() == 0
+            assert db.query(Answer).filter_by(attempt_id=aid).count() == 0
+            assert db.query(Event).filter_by(attempt_id=aid).count() == 0
+            assert db.get(Exam, eid) is not None  # ca thi vẫn còn
+        assert not any(p.exists() for p in mine) and not (s.evidence_dir / f"attempt_{aid}").exists()
+        assert not list(s.recordings_dir.glob(f"attempt_{aid}_*"))
+        assert all(p.exists() for p in others)
+        assert client.delete(url, headers=hp).status_code == 404
+    finally:
+        service.end_attempt(aid)
+        client.delete(f"/api/exams/{eid}", headers=hp)
+        for p in others:
+            p.unlink(missing_ok=True)
+            if p.parent != s.faces_dir:
+                p.parent.rmdir()
+
+
+def test_old_token_rejected_after_id_reuse(client):
+    """SQLite cấp lại id vừa xoá: token của người cũ không được đăng nhập thành người mới."""
+    hp = login(client, "t_proctor")
+    old = _new_candidate(client, hp, "crud_old")
+    h_old = _auth(client, "crud_old")
+    assert client.get("/api/auth/me", headers=h_old).json()["username"] == "crud_old"
+    assert client.delete(f"/api/candidates/{old['id']}", headers=hp).status_code == 200
+    assert client.get("/api/auth/me", headers=h_old).status_code == 401
+    new = _new_candidate(client, hp, "crud_reuse")
+    try:
+        assert new["id"] == old["id"]  # đúng tình huống cần chặn
+        assert client.get("/api/auth/me", headers=h_old).status_code == 401
+        assert client.get("/api/auth/me", headers=_auth(client, "crud_reuse")).json()["username"] == "crud_reuse"
+    finally:
+        assert client.delete(f"/api/candidates/{new['id']}", headers=hp).status_code == 200
+
+
+def test_token_without_username_rejected_everywhere(client):
+    """Token kiểu cũ (chỉ có sub + role) bị từ chối ở REST, API file và WS giám thị."""
+    import jwt
+    from starlette.websockets import WebSocketDisconnect
+
+    s = get_settings()
+    with SessionLocal() as db:
+        pid = db.query(User).filter_by(username="t_proctor").one().id
+    legacy = jwt.encode({"sub": str(pid), "role": "proctor", "exp": int(time.time()) + 600}, s.secret_key, algorithm="HS256")
+    assert client.get("/api/candidates", headers={"Authorization": f"Bearer {legacy}"}).status_code == 401
+    with pytest.raises(WebSocketDisconnect) as e:
+        with client.websocket_connect(f"/ws/proctor?token={legacy}") as ws:
+            ws.receive_text()
+    assert e.value.code == 4401
+    good = login(client, "t_proctor")["Authorization"].split()[1]
+    cand = login(client, "t_cand")["Authorization"].split()[1]
+    f1, f2 = s.faces_dir / "t_token.jpg", s.evidence_dir / "t_token.jpg"
+    try:
+        for f, url in ((f1, "/api/files/faces/t_token.jpg"), (f2, "/api/files/evidence/t_token.jpg")):
+            f.write_bytes(b"x")
+            assert [client.get(url, params={"token": t}).status_code for t in (legacy, cand, good)] == [401, 403, 200]
+    finally:
+        f1.unlink(missing_ok=True)
+        f2.unlink(missing_ok=True)

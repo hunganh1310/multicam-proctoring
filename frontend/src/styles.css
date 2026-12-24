@@ -27,8 +27,10 @@ h1, h2, h3 { margin: 0 0 12px; }
 h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 15px; }
 
 .container { max-width: 1280px; margin: 0 auto; padding: 16px; }
-.topbar { display: flex; gap: 16px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.topbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .topbar .brand { font-weight: 700; font-size: 17px; margin-right: auto; }
+.topbar nav { display: flex; gap: 16px; font-size: 14px; }
+.topbar nav a.active { font-weight: 700; color: var(--text); }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .grid { display: grid; gap: 16px; }

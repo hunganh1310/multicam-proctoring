@@ -1,6 +1,11 @@
 // Gọi REST API kèm JWT; lưu phiên đăng nhập trong localStorage.
 export type Role = 'candidate' | 'proctor'
 export interface User { id: number; username: string; full_name: string; role: Role; has_face: boolean }
+/** Thí sinh trong API quản lý của giám thị (`/api/candidates`). */
+export interface Candidate extends User {
+  created_at: string // ISO UTC
+  n_exams: number; n_attempts: number; in_progress: boolean
+}
 
 const KEY = 'proctor.session'
 

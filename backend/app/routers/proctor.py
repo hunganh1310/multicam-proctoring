@@ -5,11 +5,13 @@ import csv
 import io
 import json
 import logging
+import shutil
 import time
 from datetime import datetime, timezone
 
 import cv2
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from .. import seb
@@ -22,6 +24,8 @@ from ..schemas import (
     AttemptDetail,
     AttemptOut,
     CandidateIn,
+    CandidateOut,
+    CandidateUpdate,
     EventOut,
     EventReview,
     ExamDetail,
@@ -29,7 +33,6 @@ from ..schemas import (
     ExamOut,
     QuestionIn,
     QuestionOut,
-    UserOut,
 )
 from ..streaming.service import service
 from ..utils import as_utc
@@ -198,27 +201,104 @@ def set_candidates(exam_id: int, user_ids: list[int], db: Session = Depends(get_
 
 
 # ---------------------------------------------------------------- thí sinh
-@router.get("/candidates", response_model=list[UserOut])
+def _candidate_or_404(db: Session, user_id: int) -> User:
+    """Chỉ trả tài khoản thí sinh: API này không được đụng tới tài khoản giám thị."""
+    u = db.get(User, user_id)
+    if not u or u.role != Role.candidate:
+        raise HTTPException(404, "Không tìm thấy thí sinh")
+    return u
+
+
+def _candidates_out(db: Session, users: list[User]) -> list[CandidateOut]:
+    """Kèm số ca thi / lượt thi, đếm bằng 2 truy vấn gộp cho cả danh sách."""
+    q_exams = db.query(ExamCandidate.user_id, func.count()).group_by(ExamCandidate.user_id)
+    q_attempts = db.query(
+        Attempt.user_id, func.count(), func.sum(case((Attempt.status == AttemptStatus.in_progress, 1), else_=0)),
+    ).group_by(Attempt.user_id)
+    if len(users) == 1:
+        q_exams = q_exams.filter(ExamCandidate.user_id == users[0].id)
+        q_attempts = q_attempts.filter(Attempt.user_id == users[0].id)
+    n_exams = {uid: n for uid, n in q_exams}
+    attempts = {uid: (n, doing) for uid, n, doing in q_attempts}
+    out = []
+    for u in users:
+        n_attempts, doing = attempts.get(u.id, (0, 0))
+        out.append(CandidateOut(**user_out(u).model_dump(), created_at=as_utc(u.created_at),
+                                n_exams=n_exams.get(u.id, 0), n_attempts=n_attempts, in_progress=doing > 0))
+    return out
+
+
+def _candidate_out(db: Session, u: User) -> CandidateOut:
+    return _candidates_out(db, [u])[0]
+
+
+def _delete_personal_files(user_id: int, attempt_ids: list[int]) -> None:
+    """Xoá ảnh khuôn mặt, bằng chứng và khung thô của thí sinh. Lỗi file chỉ ghi log (CSDL đã xoá xong)."""
+    s = get_settings()
+    for name in (f"user_{user_id}.jpg", f"user_{user_id}_self.jpg"):
+        try:
+            (s.faces_dir / name).unlink(missing_ok=True)
+        except OSError as e:
+            log.warning("Không xoá được ảnh khuôn mặt %s: %s", name, e)
+    for aid in attempt_ids:
+        # Khung thô: attempt_{id}_{thời gian}, mỗi lần chạy bộ xử lý một thư mục (xem RawRecorder)
+        for d in (s.evidence_dir / f"attempt_{aid}", *s.recordings_dir.glob(f"attempt_{aid}_*")):
+            if d.exists():
+                shutil.rmtree(d, onerror=lambda _f, p, exc: log.warning("Không xoá được %s: %s", p, exc[1]))
+
+
+@router.get("/candidates", response_model=list[CandidateOut])
 def list_candidates(db: Session = Depends(get_db)):
-    return [user_out(u) for u in db.query(User).filter(User.role == Role.candidate).order_by(User.username)]
+    return _candidates_out(db, db.query(User).filter(User.role == Role.candidate).order_by(User.username).all())
 
 
-@router.post("/candidates", response_model=UserOut)
+@router.post("/candidates", response_model=CandidateOut)
 def create_candidate(body: CandidateIn, db: Session = Depends(get_db)):
     if db.query(User).filter(User.username == body.username).first():
         raise HTTPException(409, "Tên đăng nhập đã tồn tại")
     u = User(username=body.username, password_hash=hash_password(body.password), full_name=body.full_name, role=Role.candidate)
     db.add(u)
     db.commit()
-    return user_out(u)
+    return _candidate_out(db, u)
 
 
-@router.post("/candidates/{user_id}/photo", response_model=UserOut)
+@router.put("/candidates/{user_id}", response_model=CandidateOut)
+def update_candidate(user_id: int, body: CandidateUpdate, db: Session = Depends(get_db)):
+    u = _candidate_or_404(db, user_id)
+    u.full_name = body.full_name
+    if body.password is not None:
+        u.password_hash = hash_password(body.password)
+    db.commit()
+    return _candidate_out(db, u)
+
+
+@router.delete("/candidates/{user_id}")
+def delete_candidate(user_id: int, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
+    """Xoá tài khoản thí sinh cùng toàn bộ lượt thi, sự kiện và file dữ liệu cá nhân."""
+    u = _candidate_or_404(db, user_id)
+    attempts = db.query(Attempt).filter(Attempt.user_id == user_id).all()
+    if any(a.status == AttemptStatus.in_progress for a in attempts):
+        raise HTTPException(409, "Thí sinh đang làm bài thi, không thể xoá. Hãy chờ thí sinh nộp bài rồi thử lại.")
+    attempt_ids = [a.id for a in attempts]
+    for aid in attempt_ids:
+        service.end_attempt(aid)  # lượt đang kiểm tra thiết bị: dừng luồng nền trước khi xoá bản ghi
+    for a in attempts:
+        db.delete(a)  # kéo theo Answer, Event
+    db.query(ExamCandidate).filter(ExamCandidate.user_id == user_id).delete(synchronize_session=False)
+    db.flush()
+    db.delete(u)
+    db.commit()
+    for aid in attempt_ids:
+        service.end_attempt(aid)  # camera kịp nối lại trong lúc xoá sẽ tạo bộ xử lý mới
+    _delete_personal_files(user_id, attempt_ids)
+    log.info("Giám thị %s xoá thí sinh id=%s (%d lượt thi)", user.username, user_id, len(attempt_ids))
+    return {"ok": True}
+
+
+@router.post("/candidates/{user_id}/photo", response_model=CandidateOut)
 async def upload_photo(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Ảnh chân dung tham chiếu (ảnh thẻ) dùng để xác thực danh tính."""
-    u = db.get(User, user_id)
-    if not u or u.role != Role.candidate:
-        raise HTTPException(404, "Không tìm thấy thí sinh")
+    u = _candidate_or_404(db, user_id)
     if not service.analyzer_ready.wait(timeout=60) or service.analyzer is None:
         raise HTTPException(503, f"Mô hình CV chưa sẵn sàng: {service.analyzer_error}")
     img = await read_image(file)
@@ -231,7 +311,7 @@ async def upload_photo(user_id: int, file: UploadFile = File(...), db: Session =
     u.face_embedding = emb.tobytes()
     u.face_image = path.name
     db.commit()
-    return user_out(u)
+    return _candidate_out(db, u)
 
 
 # ---------------------------------------------------------------- giám sát

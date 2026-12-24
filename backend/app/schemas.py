@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 class ORM(BaseModel):
@@ -97,9 +98,23 @@ class ExamDetail(ExamOut):
 
 
 class CandidateIn(BaseModel):
-    username: str
-    password: str
-    full_name: str = ""
+    """Giám thị tạo thí sinh: cùng quy tắc với RegisterIn nhưng họ tên có thể để trống."""
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9._-]+$")
+    password: str = Field(min_length=6, max_length=128)
+    full_name: str = Field("", max_length=128)
+
+
+class CandidateUpdate(BaseModel):
+    """Sửa họ tên; có `password` thì đặt lại mật khẩu. Tên đăng nhập không đổi được."""
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    password: str | None = Field(None, min_length=6, max_length=128)
+
+
+class CandidateOut(UserOut):
+    created_at: datetime
+    n_exams: int = 0            # số ca thi được xếp
+    n_attempts: int = 0         # số lượt thi đã mở
+    in_progress: bool = False   # có lượt thi đang làm bài
 
 
 class EventOut(ORM):

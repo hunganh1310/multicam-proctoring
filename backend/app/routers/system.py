@@ -6,8 +6,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from ..auth import decode_token
+from ..auth import user_from_token
 from ..config import get_settings
+from ..db import SessionLocal
+from ..models import Role
 from ..streaming.service import service
 from ..utils import public_base_url
 
@@ -56,11 +58,17 @@ def _safe_path(root: Path, rel: str) -> Path:
     return p
 
 
+def _require_proctor_token(token: str) -> None:
+    """Kiểm tra token giám thị nhận qua query; session đóng ngay, không giữ trong lúc gửi file."""
+    with SessionLocal() as db:
+        if user_from_token(db, token).role != Role.proctor:
+            raise HTTPException(403, "Chỉ dành cho giám thị")
+
+
 @router.get("/files/evidence/{rel:path}")
 def evidence_file(rel: str, token: str):
     """Ảnh/clip bằng chứng – thẻ <img> không gửi được header nên nhận token qua query."""
-    if decode_token(token).get("role") != "proctor":
-        raise HTTPException(403, "Chỉ dành cho giám thị")
+    _require_proctor_token(token)
     p = _safe_path(get_settings().evidence_dir, rel)
     if p.is_dir():
         p = p / "manifest.json"
@@ -69,6 +77,5 @@ def evidence_file(rel: str, token: str):
 
 @router.get("/files/faces/{name}")
 def face_file(name: str, token: str):
-    if decode_token(token).get("role") != "proctor":
-        raise HTTPException(403, "Chỉ dành cho giám thị")
+    _require_proctor_token(token)
     return FileResponse(_safe_path(get_settings().faces_dir, name))
