@@ -5,45 +5,46 @@ Chương 3 đã giới thiệu các mô hình và công nghệ được lựa ch
 
 \section{Thiết kế kiến trúc}
 \subsection{Lựa chọn kiến trúc phần mềm}
-Hệ thống theo mô hình \emph{khách--chủ} với máy chủ trung tâm. Phía khách gồm ba ứng dụng chạy trên trình duyệt và dùng chung một mã nguồn React: trang thí sinh (chạy trong SEB), trang camera phụ trên điện thoại (trình duyệt thường) và trang giám thị. Ở chế độ production, mã nguồn giao diện được phục vụ dưới dạng tệp tĩnh từ Vercel, còn mọi yêu cầu API và WebSocket đi thẳng tới máy chủ qua biến cấu hình \texttt{VITE\_API\_BASE}. Phía máy chủ là một tiến trình FastAPI duy nhất, tổ chức theo \emph{kiến trúc phân tầng}: tầng giao tiếp (REST API, WebSocket và lớp kiểm tra SEB), tầng dịch vụ (quản lý lượt thi, thu nhận và đồng bộ khung hình, âm thanh), tầng xử lý (pipeline thị giác máy tính, bộ giám sát âm thanh và risk engine) và tầng dữ liệu (SQLite qua SQLAlchemy, hệ thống tệp cho bằng chứng).
+Hệ thống theo mô hình \emph{khách--chủ} với máy chủ trung tâm. Phía khách gồm ba ứng dụng chạy trên trình duyệt và dùng chung một mã nguồn React: trang thí sinh (chạy trong SEB), trang camera phụ trên điện thoại (trình duyệt thường) và trang giám thị. Ở chế độ production, mã nguồn giao diện được phục vụ dưới dạng tệp tĩnh từ Vercel, còn mọi yêu cầu API và WebSocket đi thẳng tới máy chủ qua biến cấu hình \texttt{VITE\_API\_BASE}. Phía máy chủ là một tiến trình FastAPI duy nhất, tổ chức theo \emph{kiến trúc phân tầng}: tầng giao tiếp (REST API, WebSocket và lớp kiểm tra SEB), tầng dịch vụ (quản lý lượt thi, thu nhận và đồng bộ khung hình, âm thanh), tầng xử lý (pipeline thị giác máy tính, bộ giám sát âm thanh và risk engine) và tầng dữ liệu (SQLite hoặc PostgreSQL qua SQLAlchemy, hệ thống tệp cho bằng chứng).
 
-Đặc thù của bài toán là luồng dữ liệu video và âm thanh liên tục, cần xử lý theo thời gian thực và độc lập giữa các thí sinh. Vì vậy, tầng xử lý được thiết kế theo mô hình \emph{pipeline cho từng lượt thi}: mỗi lượt thi có một đối tượng \texttt{AttemptProcessor} sở hữu bộ đệm khung hình, bộ đệm âm thanh, bộ đồng bộ, risk engine, bộ giám sát âm thanh và bộ ghi bằng chứng riêng, chạy trên một luồng nền. Các mô hình học sâu nặng được nạp một lần và dùng chung giữa các luồng. Giao tiếp giữa luồng xử lý và vòng lặp sự kiện bất đồng bộ của FastAPI thông qua một hàng đợi sự kiện, nhờ đó các phép suy luận không chặn việc nhận khung hình và gửi cảnh báo. Kiến trúc tổng thể được thể hiện trong Hình~\ref{fig:kien_truc}; sơ đồ triển khai vật lý được trình bày ở Mục~\ref{section:trien_khai}.
+Đặc thù của bài toán là luồng dữ liệu video và âm thanh liên tục, cần xử lý theo thời gian thực và độc lập giữa các thí sinh. Vì vậy, tầng xử lý được thiết kế theo mô hình \emph{pipeline cho từng lượt thi}: mỗi lượt thi có một đối tượng \texttt{AttemptProcessor} sở hữu bộ đệm khung hình, bộ đệm âm thanh, bộ đồng bộ, risk engine, bộ giám sát âm thanh và bộ ghi bằng chứng riêng, chạy trên một luồng nền. Các mô hình học sâu nặng được nạp một lần và dùng chung giữa các luồng. Giao tiếp giữa luồng xử lý và vòng lặp sự kiện bất đồng bộ của FastAPI thông qua một hàng đợi sự kiện, nhờ đó các phép suy luận không chặn việc nhận khung hình và gửi cảnh báo. Kiến trúc tổng thể được thể hiện trong Hình~\ref{fig:kien_truc}; sơ đồ triển khai vật lý được trình bày ở Mục~\ref{section:trien_khai}. Nếu thí sinh dùng webcam USB thay cho điện thoại, trang thí sinh tự mở thêm một kết nối \texttt{/ws/cam} cho camera phụ; phần còn lại của kiến trúc không đổi.
 
 \begin{figure}[H]
 \centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
   blk/.style={draw, rounded corners, align=center, font=\small, minimum height=0.9cm, fill=white},
   grp/.style={draw, dashed, rounded corners, inner sep=6pt},
   >=Stealth]
   % Clients
-  \node[blk, minimum width=3.0cm] (cand) at (0,4.2) {Trang thí sinh (SEB)\\webcam + micro};
-  \node[blk, minimum width=3.0cm] (phone) at (0,2.6) {Trang điện thoại\\(camera phụ)};
-  \node[blk, minimum width=3.0cm] (proc) at (0,0.2) {Trang giám thị};
+  \node[blk, minimum width=3.0cm] (cand) at (-2.2,4.2) {Trang thí sinh (SEB)\\webcam + micro};
+  \node[blk, minimum width=3.0cm] (phone) at (-2.2,2.6) {Trang điện thoại\\(camera phụ)};
+  \node[blk, minimum width=3.0cm] (proc) at (-2.2,0.0) {Trang giám thị};
   % Server
   \node[blk, minimum width=3.0cm] (ws) at (4.6,3.4) {WebSocket\\/ws/cam};
   \node[blk, minimum width=3.0cm] (rest) at (4.6,1.6) {REST API /api/*\\+ kiểm tra SEB};
   \node[blk, minimum width=3.0cm] (wsp) at (4.6,0.0) {WebSocket\\/ws/proctor};
   \node[blk, minimum width=3.0cm] (aud) at (4.6,5.2) {Giám sát âm thanh\\(AudioMonitor)};
-  \node[blk, minimum width=3.3cm, fill=gray!10] (ap) at (9.0,3.4) {AttemptProcessor\\(mỗi lượt thi)};
-  \node[blk, minimum width=3.3cm] (cv) at (9.0,5.2) {Pipeline CV\\(dùng chung)};
-  \node[blk, minimum width=3.3cm] (svc) at (9.0,1.6) {ProctorService\\(hub sự kiện)};
-  \node[blk, minimum width=3.3cm] (db) at (9.0,-0.2) {SQLite + tệp\\bằng chứng};
+  \node[blk, minimum width=3.3cm, fill=gray!10] (ap) at (10.4,3.4) {AttemptProcessor\\(mỗi lượt thi)};
+  \node[blk, minimum width=3.3cm] (cv) at (10.4,5.2) {Pipeline CV\\(dùng chung)};
+  \node[blk, minimum width=3.3cm] (svc) at (10.4,1.6) {ProctorService\\(hub sự kiện)};
+  \node[blk, minimum width=3.3cm] (db) at (10.4,-0.2) {CSDL + tệp\\bằng chứng};
   \begin{scope}[on background layer]
     \node[grp, fit=(ws)(rest)(wsp)(aud)(ap)(cv)(svc)(db), label={[font=\small]above:Máy chủ FastAPI}] {};
   \end{scope}
   \draw[->] (cand) -- node[above, font=\scriptsize, sloped]{JPEG, AUD1 + ts} (ws);
-  \draw[->] (phone) -- node[below, font=\scriptsize, sloped]{JPEG + ts} (ws);
+  \draw[->] (phone) -- node[pos=0.24, below, font=\scriptsize, sloped]{JPEG + ts} (ws);
   \draw[<->] (cand.south east) -- (rest);
   \draw[<->] (proc) -- (rest);
   \draw[<-] (proc) -- node[below, font=\scriptsize]{cảnh báo, ảnh} (wsp);
   \draw[->] (ws) -- (ap);
   \draw[<->] (ap) -- (cv);
-  \draw[<->] (aud) -- node[below, font=\scriptsize, sloped]{âm thanh, miệng} (ap);
-  \draw[->] (ap) -- node[right, font=\scriptsize]{sự kiện, tạm dừng} (svc);
+  \draw[<->] (aud) -- node[above, font=\scriptsize, sloped]{âm thanh, miệng} (ap);
+  \draw[->] (ap) -- node[left, font=\scriptsize]{sự kiện, tạm dừng} (svc);
   \draw[->] (svc) -- (wsp);
   \draw[->] (svc) -- (db);
   \draw[->] (rest) -- (db);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{Kiến trúc tổng thể của hệ thống}
 \label{fig:kien_truc}
 \end{figure}
@@ -60,14 +61,14 @@ Mã nguồn máy chủ được chia thành các gói như Hình~\ref{fig:goi}. 
   \node[pkg] (routers) at (2.9,4.8) {routers};
   \node[pkg] (service) at (1.4,3.2) {streaming.service};
   \node[pkg] (processor) at (1.4,1.6) {streaming.processor};
-  \node[pkg] (risk) at (-1.6,0.0) {risk};
+  \node[pkg] (risk) at (-2.4,0.0) {risk};
   \node[pkg] (cv) at (1.4,0.0) {cv};
-  \node[pkg] (evidence) at (4.4,0.0) {evidence};
+  \node[pkg] (evidence) at (4.7,0.0) {evidence};
   \node[pkg] (frames) at (1.4,-1.6) {streaming.frames/sync};
-  \node[pkg] (models) at (5.6,3.2) {models, db, auth};
-  \node[pkg] (config) at (5.6,-1.6) {config};
-  \node[pkg] (audio) at (-1.6,1.6) {audio};
-  \node[pkg] (seb) at (6.4,4.8) {seb};
+  \node[pkg] (models) at (6.9,3.2) {models, db, auth};
+  \node[pkg] (config) at (6.9,-1.6) {config};
+  \node[pkg] (audio) at (-2.4,1.6) {audio};
+  \node[pkg] (seb) at (6.9,4.8) {seb};
   \draw[dep] (routers) -- (service);
   \draw[dep] (routers) -- (models);
   \draw[dep] (routers) -- (seb);
@@ -95,6 +96,7 @@ Hình~\ref{fig:lop_xu_ly} thể hiện các lớp chính trong nhóm gói xử l
 
 \begin{figure}[H]
 \centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
   cls/.style={draw, font=\small\ttfamily, minimum width=2.8cm, minimum height=0.7cm, fill=white},
   comp/.style={{Diamond[fill=black]}-, thick},
@@ -102,19 +104,19 @@ Hình~\ref{fig:lop_xu_ly} thể hiện các lớp chính trong nhóm gói xử l
   assoc/.style={-{Stealth}},
   use/.style={-{Stealth}, dashed}]
   \node[cls] (ap) at (0,0) {AttemptProcessor};
-  \node[cls] (rb) at (-4.6,1.4) {RingBuffer};
-  \node[cls] (fs) at (-4.6,0) {FrameSynchronizer};
+  \node[cls] (rb) at (-5.6,1.4) {RingBuffer};
+  \node[cls] (fs) at (-5.6,0) {FrameSynchronizer};
   \node[cls] (re) at (0,-2.0) {RiskEngine};
-  \node[cls] (er) at (-4.6,-1.4) {EvidenceRecorder};
-  \node[cls] (an) at (4.6,0) {Analyzer};
-  \node[cls] (fa) at (2.6,2.2) {FaceAnalyzer};
-  \node[cls] (hp) at (6.8,2.2) {HeadPoseEstimator};
-  \node[cls] (hd) at (2.6,-2.2) {HandDetector};
-  \node[cls] (od) at (6.8,-2.2) {ObjectDetector};
+  \node[cls] (er) at (-5.6,-1.4) {EvidenceRecorder};
+  \node[cls] (an) at (5.8,0) {Analyzer};
+  \node[cls] (fa) at (3.6,2.2) {FaceAnalyzer};
+  \node[cls] (hp) at (8.2,2.2) {HeadPoseEstimator};
+  \node[cls] (hd) at (3.9,-2.0) {HandDetector};
+  \node[cls] (od) at (8.0,-2.0) {ObjectDetector};
   \node[cls] (ru) at (-2.6,-3.6) {Rule};
   \node[cls] (al) at (2.6,-3.6) {Alert};
-  \node[cls] (arb) at (-4.6,2.8) {AudioRingBuffer};
-  \node[cls] (am) at (-1.2,2.6) {AudioMonitor};
+  \node[cls] (arb) at (-5.6,2.8) {AudioRingBuffer};
+  \node[cls] (am) at (-0.9,2.6) {AudioMonitor};
   \node[cls] (gc) at (0,-4.9) {GlanceCounter};
   \draw[comp] (ap) -- (arb);
   \draw[comp] (ap) -- (am);
@@ -131,16 +133,16 @@ Hình~\ref{fig:lop_xu_ly} thể hiện các lớp chính trong nhóm gói xử l
   \draw[aggr] (an) -- (od);
   \draw[aggr] (re) -- node[left, font=\scriptsize]{*} (ru);
   \draw[use] (re) -- (al);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{Thiết kế các lớp chính của tầng xử lý}
 \label{fig:lop_xu_ly}
 \end{figure}
 
 \section{Thiết kế chi tiết}
 \subsection{Thiết kế giao diện}
-Giao diện hướng tới màn hình máy tính có độ phân giải từ 1366$\times$768 trở lên cho thí sinh và giám thị, và màn hình điện thoại dọc từ 360 điểm ảnh chiều rộng cho trang camera phụ. Giao diện tự chuyển sang tông tối theo thiết lập của hệ điều hành. Các quy ước chung gồm: nút hành động chính màu xanh, nút hành động nguy hiểm (nộp bài, xác nhận gian lận) màu đỏ, nút phụ dạng viền; thông báo lỗi màu đỏ ngay dưới khu vực liên quan, thông báo thành công màu xanh lá; mức độ nghiêm trọng của sự kiện được mã hóa nhất quán bằng màu (cao: đỏ, trung bình: cam, thấp: xanh dương), sự kiện được xác nhận từ hai góc có nhãn tím ``2 góc''; điểm rủi ro hiển thị bằng số lớn với màu theo ngưỡng 20 và 50.
+Giao diện hướng tới màn hình máy tính có độ phân giải từ 1366$\times$768 trở lên cho thí sinh và giám thị, và màn hình điện thoại dọc từ 360 điểm ảnh chiều rộng cho trang camera phụ. Giao diện tự chuyển sang tông tối theo thiết lập của hệ điều hành. Các quy ước chung gồm: nút hành động chính màu xanh, nút hành động nguy hiểm (nộp bài, xác nhận gian lận) màu đỏ, nút phụ dạng viền; thông báo lỗi màu đỏ ngay dưới khu vực liên quan, thông báo thành công màu xanh lá; mức độ nghiêm trọng của sự kiện được mã hóa nhất quán bằng màu (cao: đỏ, trung bình: cam, thấp: xanh dương), sự kiện được xác nhận từ hai góc có nhãn tím ``2 góc''. Mức cần chú ý của mỗi thí sinh được thể hiện bằng một \emph{đèn tín hiệu}: đỏ (``Nghi vấn'') khi còn cảnh báo mức cao chưa duyệt, vàng (``Cần chú ý'') khi còn cảnh báo khác chưa duyệt, xanh (``Bình thường'') khi không còn cảnh báo nào chờ xử lý; đèn luôn đi kèm chữ để không phụ thuộc vào khả năng phân biệt màu. Phiên bản đầu hiển thị điểm rủi ro bằng số; số này được bỏ khỏi giao diện vì khó diễn giải với giám thị (không rõ 37 điểm khác 45 điểm ở chỗ nào), trong khi đèn trả lời thẳng câu hỏi cần xem thí sinh nào trước. Điểm rủi ro vẫn được máy chủ tính và lưu.
 
-Bố cục các màn hình chính như sau. Trước khi vào phòng thi, thí sinh thấy màn hình đồng ý liệt kê dữ liệu được thu (hình ảnh hai camera, âm thanh micro), mục đích, thời hạn lưu và người được xem, với ô xác nhận không đánh dấu sẵn; nếu trang không chạy trong SEB, màn hình hướng dẫn tải tệp \texttt{.seb} được hiển thị thay thế. Màn hình kiểm tra trước giờ thi chia hai cột: bên trái là webcam, nút xác thực và khối micro (thanh mức âm thanh theo dBFS, nút hiệu chỉnh, các vạch ngưỡng sau khi hiệu chỉnh), bên phải là mã QR và trạng thái điện thoại; phía trên có thanh bốn bước. Màn hình làm bài gồm danh sách câu hỏi bên trái và cột cố định bên phải chứa đồng hồ đếm ngược, tiến độ và ảnh webcam thu nhỏ; khi bài thi bị tạm dừng, một lớp phủ che toàn bộ câu hỏi, nêu lý do và cho biết bài thi sẽ tự tiếp tục hay cần chờ giám thị. Màn hình giám sát gồm lưới ô thí sinh, mỗi ô có hai ảnh trực tiếp và điểm rủi ro, cùng luồng cảnh báo dọc bên phải. Màn hình chi tiết lượt thi gồm khu vực trực tiếp kèm băng thông, bậc chất lượng ảnh, độ lệch đồng bộ và mức âm thanh, khu vực bằng chứng có trình phát đoạn video và đoạn âm thanh, nút mở lại bài thi bị tạm dừng, và dòng thời gian sự kiện.
+Bố cục các màn hình chính như sau. Trước khi vào phòng thi, thí sinh thấy màn hình đồng ý liệt kê dữ liệu được thu (hình ảnh hai camera, âm thanh micro), mục đích, thời hạn lưu và người được xem, với ô xác nhận không đánh dấu sẵn; nếu trang không chạy trong SEB, màn hình hướng dẫn tải tệp \texttt{.seb} được hiển thị thay thế. Màn hình kiểm tra trước giờ thi chia hai cột: bên trái là webcam, nút xác thực và khối micro (thanh mức âm thanh theo dBFS, nút hiệu chỉnh, vạch mức ồn nền và vạch ngưỡng ồn), bên phải là khối camera phụ cho chọn điện thoại (mã QR) hoặc webcam USB (danh sách thiết bị, ảnh xem trước, đường mép bàn) kèm trạng thái kết nối; phía trên có thanh các bước. Màn hình làm bài gồm danh sách câu hỏi bên trái và cột cố định bên phải chứa đồng hồ đếm ngược, tiến độ và ảnh webcam thu nhỏ; khi bài thi bị tạm dừng, một lớp phủ che toàn bộ câu hỏi, nêu lý do và cho biết bài thi sẽ tự tiếp tục hay cần chờ giám thị. Màn hình giám sát gồm lưới ô thí sinh xếp theo mức của đèn tín hiệu (đỏ trước), mỗi ô có hai ảnh trực tiếp và đèn, cùng luồng cảnh báo dọc bên phải. Màn hình chi tiết lượt thi gồm khu vực trực tiếp kèm băng thông, bậc chất lượng ảnh, độ lệch đồng bộ và mức âm thanh, khu vực bằng chứng có trình phát đoạn video và đoạn âm thanh, nút mở lại bài thi bị tạm dừng, và dòng thời gian sự kiện.
 
 \subsection{Thiết kế lớp}
 Bảng~\ref{tab:lop_ap} và Bảng~\ref{tab:lop_re} mô tả hai lớp chủ đạo. Thiết kế chi tiết của \texttt{FrameSynchronizer} và \texttt{Analyzer} được trình bày ở Chương~5.
@@ -191,28 +193,29 @@ Hình~\ref{fig:tuan_tu} là biểu đồ trình tự của luồng quan trọng 
 
 \begin{figure}[H]
 \centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[font=\small, >=Stealth]
-  \foreach \px/\nm/\lab in {0/c/Webcam, 2.2/p/Điện thoại, 4.6/w/{WS /ws/cam}, 7.2/a/AttemptProcessor, 9.9/s/ProctorService, 12.4/g/Giám thị} {
+  \foreach \px/\nm/\lab in {0/c/Webcam, 2.5/p/Điện thoại, 5.2/w/{WS /ws/cam}, 8.6/a/AttemptProcessor, 12.4/s/ProctorService, 15.4/g/Giám thị} {
     \node[draw, fill=gray!10, minimum width=1.9cm, align=center] (\nm) at (\px,0) {\lab};
     \draw[dashed, gray] (\px,-0.4) -- (\px,-8.4);
   }
-  \draw[->] (0,-0.9) -- node[above, font=\scriptsize]{hello ($P$), ping/pong ($\theta$)} (4.6,-0.9);
-  \draw[->] (0,-1.6) -- node[above, font=\scriptsize]{JPEG mốc $kP$} (4.6,-1.6);
-  \draw[->] (2.2,-2.2) -- node[above, font=\scriptsize, pos=0.4]{JPEG mốc $kP$} (4.6,-2.2);
-  \draw[->] (4.6,-2.8) -- node[above, font=\scriptsize]{push\_frame} (7.2,-2.8);
-  \draw[->] (7.2,-3.5) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize, align=left]{step(): đồng bộ,\\phân tích CV,\\cập nhật luật} -- ++(-0.6,0);
-  \draw[->] (7.2,-5.0) -- node[above, font=\scriptsize]{alert} (9.9,-5.0);
-  \draw[->] (9.9,-5.6) -- node[above, font=\scriptsize]{cảnh báo + ảnh} (12.4,-5.6);
-  \draw[->] (7.2,-6.4) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize]{sau 3 s: cắt clip} -- ++(-0.6,0);
-  \draw[->] (7.2,-7.6) -- node[above, font=\scriptsize]{evidence} (9.9,-7.6);
-  \draw[->] (9.9,-8.1) -- node[above, font=\scriptsize]{clip sẵn sàng} (12.4,-8.1);
-\end{tikzpicture}
+  \draw[->] (0,-0.9) -- node[above, font=\scriptsize]{hello ($P$), ping/pong ($\theta$)} (5.2,-0.9);
+  \draw[->] (0,-1.6) -- node[above, font=\scriptsize]{JPEG mốc $kP$} (5.2,-1.6);
+  \draw[->] (2.5,-2.2) -- node[above, font=\scriptsize, pos=0.4]{JPEG mốc $kP$} (5.2,-2.2);
+  \draw[->] (5.2,-2.8) -- node[above, font=\scriptsize]{push\_frame} (8.6,-2.8);
+  \draw[->] (8.6,-3.5) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize, align=left]{step(): đồng bộ,\\phân tích CV,\\cập nhật luật} -- ++(-0.6,0);
+  \draw[->] (8.6,-5.0) -- node[above, font=\scriptsize]{alert} (12.4,-5.0);
+  \draw[->] (12.4,-5.6) -- node[above, font=\scriptsize]{cảnh báo + ảnh} (15.4,-5.6);
+  \draw[->] (8.6,-6.4) -- ++(0.6,0) -- ++(0,-0.5) node[right, font=\scriptsize]{sau 3 s: cắt clip} -- ++(-0.6,0);
+  \draw[->] (8.6,-7.6) -- node[above, font=\scriptsize]{evidence} (12.4,-7.6);
+  \draw[->] (12.4,-8.1) -- node[above, font=\scriptsize]{clip sẵn sàng} (15.4,-8.1);
+\end{tikzpicture}}
 \caption{Biểu đồ trình tự: từ khung hình đến cảnh báo}
 \label{fig:tuan_tu}
 \end{figure}
 
 \subsection{Thiết kế cơ sở dữ liệu}
-Hình~\ref{fig:erd} là biểu đồ thực thể liên kết. Một \emph{giám thị} (bảng \texttt{users}, vai trò \texttt{proctor}) tạo nhiều \emph{ca thi}; mỗi ca thi có nhiều \emph{câu hỏi} và được gán nhiều \emph{thí sinh} qua bảng trung gian \texttt{exam\_candidates}. Mỗi cặp ca thi--thí sinh có tối đa một \emph{lượt thi} (\texttt{attempts}); lượt thi có nhiều \emph{câu trả lời} và nhiều \emph{sự kiện}. So với phiên bản đầu, các cột phục vụ thi tại nhà được bổ sung: \texttt{exams.seb\_config\_key} (Config Key dạng 64 ký tự hệ 16) và \texttt{seb\_quit\_password}; \texttt{attempts.consent\_at} (thời điểm thí sinh đồng ý), \texttt{paused\_at}, \texttt{paused\_total\_s}, \texttt{pause\_count} (trạng thái tạm dừng) và \texttt{audio\_profile} (kết quả hiệu chỉnh micro dạng JSON); \texttt{events.evidence\_audio} (đường dẫn tệp WAV bằng chứng). Với CSDL đã có từ phiên bản trước, hàm khởi tạo tự thêm các cột còn thiếu bằng \texttt{ALTER TABLE ADD COLUMN}.
+Hình~\ref{fig:erd} là biểu đồ thực thể liên kết. Một \emph{giám thị} (bảng \texttt{users}, vai trò \texttt{proctor}) tạo nhiều \emph{ca thi}; mỗi ca thi có nhiều \emph{câu hỏi} và được gán nhiều \emph{thí sinh} qua bảng trung gian \texttt{exam\_candidates}. Mỗi cặp ca thi--thí sinh có tối đa một \emph{lượt thi} (\texttt{attempts}); lượt thi có nhiều \emph{câu trả lời} và nhiều \emph{sự kiện}. So với phiên bản đầu, các cột phục vụ thi tại nhà được bổ sung: \texttt{exams.seb\_config\_key} (Config Key dạng 64 ký tự hệ 16) và \texttt{seb\_quit\_password}; \texttt{attempts.consent\_at} (thời điểm thí sinh đồng ý), \texttt{paused\_at}, \texttt{paused\_total\_s}, \texttt{pause\_count} (trạng thái tạm dừng) và \texttt{audio\_profile} (kết quả hiệu chỉnh micro dạng JSON); \texttt{events.evidence\_audio} (đường dẫn tệp WAV bằng chứng). Với CSDL đã có từ phiên bản trước, hàm khởi tạo tự thêm các cột còn thiếu bằng \texttt{ALTER TABLE ADD COLUMN}, chọn kiểu dữ liệu theo hệ quản trị đang dùng (ví dụ cột thời gian là \texttt{TIMESTAMP WITH TIME ZONE} trên PostgreSQL).
 
 \begin{figure}[H]
 \centering
@@ -238,7 +241,7 @@ Hình~\ref{fig:erd} là biểu đồ thực thể liên kết. Một \emph{giám
 \label{fig:erd}
 \end{figure}
 
-Một số quyết định thiết kế đáng chú ý: véc-tơ đặc trưng khuôn mặt tham chiếu lưu trực tiếp dạng nhị phân 512 byte trong bảng \texttt{users} để không phải tính lại; \texttt{phone\_token} là chuỗi ngẫu nhiên 192 bit sinh cho từng lượt thi, dùng để xác thực điện thoại thay cho mật khẩu; thứ tự câu hỏi được lưu theo lượt thi để hỗ trợ xáo trộn; các trường nhãn thời gian của sự kiện lưu dạng số thực (giây kể từ epoch theo đồng hồ máy chủ) để so khớp trực tiếp với nhãn thời gian khung hình; danh sách camera và chi tiết bằng chứng lưu dạng JSON. Ràng buộc duy nhất trên cặp (\texttt{exam\_id}, \texttt{user\_id}) bảo đảm mỗi thí sinh chỉ có một lượt thi trong một ca. Ảnh, đoạn video và tệp âm thanh bằng chứng nằm trong thư mục \texttt{data/evidence/attempt\_<id>/}, CSDL chỉ lưu đường dẫn tương đối. Một tác vụ nền chạy mỗi giờ xóa các tệp bằng chứng và khung hình thô cũ hơn 30 ngày (tham số \texttt{PROCTOR\_EVIDENCE\_RETENTION\_DAYS}) và đặt các cột đường dẫn tương ứng về rỗng, nhưng giữ lại bản ghi sự kiện để kết quả xử lý vẫn tra cứu được.
+Một số quyết định thiết kế đáng chú ý: véc-tơ đặc trưng khuôn mặt tham chiếu lưu trực tiếp dạng nhị phân 512 byte trong bảng \texttt{users} để không phải tính lại; \texttt{phone\_token} là chuỗi ngẫu nhiên 192 bit sinh cho từng lượt thi, dùng để xác thực điện thoại thay cho mật khẩu; thứ tự câu hỏi được lưu theo lượt thi để hỗ trợ xáo trộn; các trường nhãn thời gian của sự kiện lưu dạng số thực (giây kể từ epoch theo đồng hồ máy chủ) để so khớp trực tiếp với nhãn thời gian khung hình; danh sách camera và chi tiết bằng chứng lưu dạng JSON. Ràng buộc duy nhất trên cặp (\texttt{exam\_id}, \texttt{user\_id}) bảo đảm mỗi thí sinh chỉ có một lượt thi trong một ca. Ảnh, đoạn video và tệp âm thanh bằng chứng nằm trong thư mục riêng của từng lượt thi, CSDL chỉ lưu đường dẫn tương đối. Một tác vụ nền chạy mỗi giờ xóa các tệp bằng chứng và khung hình thô cũ hơn 30 ngày (thay đổi được bằng biến môi trường, xem Phụ lục~B) và đặt các cột đường dẫn tương ứng về rỗng, nhưng giữ lại bản ghi sự kiện để kết quả xử lý vẫn tra cứu được.
 
 \section{Xây dựng ứng dụng}
 \subsection{Thư viện và công cụ sử dụng}
@@ -247,23 +250,24 @@ Bảng~\ref{table:cong_cu} liệt kê các thư viện, công cụ và dịch v�
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{|p{4.3cm}|p{4.6cm}|p{5.0cm}|}
+\begin{tabular}{|p{4.1cm}|p{4.8cm}|p{4.8cm}|}
 \hline
 \textbf{Mục đích} & \textbf{Công cụ / phiên bản} & \textbf{Địa chỉ} \\ \hline
 Ngôn ngữ máy chủ & Python 3.11.15 & python.org \\ \hline
 Web framework & FastAPI 0.165, Uvicorn 0.54 & fastapi.tiangolo.com \\ \hline
-ORM, CSDL & SQLAlchemy 2.1, SQLite 3 & sqlalchemy.org \\ \hline
+ORM & SQLAlchemy 2.1 & sqlalchemy.org \\ \hline
+CSDL & SQLite 3; PostgreSQL 16 (psycopg 3.3) & postgresql.org \\ \hline
 Xử lý ảnh, YuNet, SFace & OpenCV 4.11 & opencv.org \\ \hline
-Face/Hand Landmarker & MediaPipe 1.2.3 & ai.google.dev/edge/mediapipe \\ \hline
+Face/Hand Landmarker & MediaPipe 1.2.3 & developers.google.com/edge \\ \hline
 Phát hiện vật thể & Ultralytics 8.4, PyTorch 2.15 (CPU) & docs.ultralytics.com \\ \hline
-Phát hiện giọng nói & webrtcvad-wheels 2.0.14 & github.com/wiseman/py-webrtcvad \\ \hline
+Phát hiện giọng nói & webrtcvad-wheels 2.0.14 & pypi.org/project/webrtcvad-wheels \\ \hline
 Trình duyệt khóa & Safe Exam Browser (Windows/macOS) & safeexambrowser.org \\ \hline
 Xác thực & PyJWT 2.15 & pyjwt.readthedocs.io \\ \hline
 Đo tài nguyên & psutil 7.2 & github.com/giampaolo/psutil \\ \hline
 Giao diện & React 18.3, React Router 6.28, TypeScript 5.6 & react.dev \\ \hline
 Đóng gói giao diện & Vite 5.4, Node.js 24 & vitejs.dev \\ \hline
 Sinh mã QR & qrcode 1.5 & npmjs.com/package/qrcode \\ \hline
-Kiểm thử & pytest 8, httpx & pytest.org \\ \hline
+Kiểm thử & pytest 9.2, httpx & pytest.org \\ \hline
 Quản lý môi trường & uv & docs.astral.sh/uv \\ \hline
 Đóng gói, triển khai & Docker, Docker Compose & docs.docker.com \\ \hline
 Reverse proxy, HTTPS & Caddy 2, Let's Encrypt & caddyserver.com \\ \hline
@@ -276,7 +280,7 @@ IDE & Visual Studio Code & code.visualstudio.com \\ \hline
 \end{table}
 
 \subsection{Kết quả đạt được}
-Sản phẩm của đồ án gồm: (i) mã nguồn máy chủ Python gồm ứng dụng web, lớp kiểm tra SEB, pipeline thị giác máy tính, bộ giám sát âm thanh, risk engine và bộ ghi bằng chứng; (ii) mã nguồn giao diện React gồm ba ứng dụng cho thí sinh, điện thoại và giám thị, cùng module chụp theo lưới thời gian và xử lý âm thanh; (iii) bộ công cụ đánh giá gồm phát lại offline, chấm điểm và sinh bảng LaTeX; (iv) các tập lệnh tiện ích: tải mô hình, sinh chứng chỉ HTTPS cho chế độ mạng cục bộ, thí sinh giả lập phát video và âm thanh qua WebSocket theo lưới thời gian (có thể gửi header SEB), tinh chỉnh YOLO, triển khai và sao lưu; (v) tệp Dockerfile, Docker Compose cho chế độ mạng cục bộ và production, cấu hình Caddy; và (vi) bộ video thử nghiệm có gán nhãn. Bảng~\ref{tab:thong_ke} thống kê quy mô mã nguồn.
+Sản phẩm của đồ án gồm: (i) mã nguồn máy chủ Python gồm ứng dụng web, lớp kiểm tra SEB, pipeline thị giác máy tính, bộ giám sát âm thanh, risk engine và bộ ghi bằng chứng; (ii) mã nguồn giao diện React gồm ba ứng dụng cho thí sinh, điện thoại và giám thị, cùng module chụp theo lưới thời gian và xử lý âm thanh; (iii) bộ công cụ đánh giá gồm phát lại offline, chấm điểm và sinh bảng LaTeX; (iv) các tập lệnh tiện ích: tải mô hình, sinh CA nội bộ và chứng chỉ HTTPS cho chế độ mạng cục bộ, thí sinh giả lập phát video và âm thanh qua WebSocket theo lưới thời gian (có thể gửi header SEB), tinh chỉnh YOLO, triển khai và sao lưu; (v) tệp Dockerfile, Docker Compose cho chế độ mạng cục bộ và production, cấu hình Caddy; và (vi) bộ 12 kịch bản quay dữ liệu thử nghiệm có sẵn nhãn, cùng công cụ nhắc lời khi quay và gắn nhãn sau khi quay. Bảng~\ref{tab:thong_ke} thống kê quy mô mã nguồn.
 
 \begin{table}[H]
 \centering
@@ -284,35 +288,35 @@ Sản phẩm của đồ án gồm: (i) mã nguồn máy chủ Python gồm ứn
 \begin{tabular}{|l|r|}
 \hline
 \textbf{Chỉ số} & \textbf{Giá trị} \\ \hline
-Số tệp Python / số dòng & 61 / khoảng 7.200 \\ \hline
-\quad trong đó ứng dụng máy chủ (\texttt{app}) & khoảng 5.000 dòng \\ \hline
-\quad công cụ đánh giá và tập lệnh & khoảng 1.000 dòng \\ \hline
-\quad kiểm thử tự động & khoảng 1.100 dòng, 72 ca kiểm thử \\ \hline
-Số tệp TypeScript/CSS / số dòng & 26 / khoảng 3.200 \\ \hline
-Số lớp Python & 77 \\ \hline
-Số điểm cuối REST / WebSocket & 41 / 2 \\ \hline
-Kích thước giao diện sau khi build & 285 KB (93 KB nén gzip) \\ \hline
-Kích thước các mô hình & 54 MB \\ \hline
+Số tệp Python / số dòng & 64 / khoảng 8.050 \\ \hline
+\quad trong đó ứng dụng máy chủ (\texttt{app}) & khoảng 5.150 dòng \\ \hline
+\quad công cụ đánh giá và tập lệnh & khoảng 1.600 dòng \\ \hline
+\quad kiểm thử tự động & khoảng 1.250 dòng, 82 ca kiểm thử \\ \hline
+Số tệp TypeScript/CSS / số dòng & 30 / khoảng 3.600 \\ \hline
+Số lớp Python & 83 \\ \hline
+Số điểm cuối REST / WebSocket & 43 / 2 \\ \hline
+Kích thước giao diện sau khi build & 292 KB (97 KB nén gzip) \\ \hline
+Kích thước các mô hình & 56 MB \\ \hline
 \end{tabular}
 \caption{Thống kê mã nguồn}
 \label{tab:thong_ke}
 \end{table}
 
 \subsection{Minh họa các chức năng chính}
-Hình~\ref{fig:ui_precheck} là màn hình kiểm tra trước giờ thi. Thí sinh thấy hình webcam của mình, các chỉ số kết nối (số khung hình mỗi giây, độ lệch đồng hồ, thời gian khứ hồi, bậc chất lượng ảnh và băng thông gửi), nút xác thực khuôn mặt, khối micro và mã QR cho điện thoại. Thanh bốn bước phía trên chuyển sang màu xanh khi từng điều kiện được thỏa mãn.
+Các ảnh trong mục này được chụp từ hệ thống đang chạy trên trình duyệt Microsoft Edge ở chế độ phát triển, với camera và micro \emph{giả lập}: hình webcam là một ảnh chân dung thuộc phạm vi công cộng, hình camera phụ là cảnh bàn học vẽ minh họa. Hình~\ref{fig:ui_precheck} là màn hình kiểm tra trước giờ thi. Thí sinh thấy hình webcam của mình, các chỉ số kết nối (số khung hình mỗi giây, độ lệch đồng hồ, thời gian khứ hồi, bậc chất lượng ảnh và băng thông gửi), nút xác thực khuôn mặt, khối micro và khối camera phụ với mã QR cho điện thoại hoặc lựa chọn webcam USB. Các bước ở phía trên chuyển sang màu xanh khi từng điều kiện được thỏa mãn.
 
 \begin{figure}[H]
 \centering
-\hinh{ui_precheck.png}{Màn hình kiểm tra trước giờ thi}
-\caption{Màn hình kiểm tra trước giờ thi}
+\hinh[0.8\textwidth]{ui_precheck.png}{Màn hình kiểm tra trước giờ thi}
+\caption{Màn hình kiểm tra trước giờ thi (camera giả lập)}
 \label{fig:ui_precheck}
 \end{figure}
 
-Hình~\ref{fig:ui_audio} là khối hiệu chỉnh micro. Thí sinh giữ im lặng 3 giây, sau đó đọc nhỏ một câu cam đoan mẫu trong 7 giây; thanh mức âm thanh hiển thị độ to tức thời và sau khi hiệu chỉnh xong có thêm các vạch đánh dấu mức ồn nền, mức đọc nhỏ, ngưỡng nói to và ngưỡng ồn để thí sinh tự điều chỉnh khoảng cách tới micro.
+Hình~\ref{fig:ui_audio} là khối hiệu chỉnh micro. Thí sinh giữ im lặng 3 giây để hệ thống đo tiếng ồn nền; nếu phòng quá ồn, hệ thống yêu cầu giảm ồn rồi đo lại. Thanh mức âm thanh hiển thị độ to tức thời; sau khi đo xong, vạch xám đánh dấu mức ồn nền và vạch đỏ đánh dấu ngưỡng ồn sẽ làm bài thi tạm dừng. Phiên bản trước còn yêu cầu thí sinh đọc nhỏ một câu mẫu trong 7 giây; bước này được bỏ để quy trình vào phòng thi ngắn hơn (Mục~\ref{section:5.am_thanh}).
 
 \begin{figure}[H]
 \centering
-\hinh[0.7\textwidth]{ui_audio.png}{Khối hiệu chỉnh micro}
+\hinh[0.9\textwidth]{ui_audio.png}{Khối hiệu chỉnh micro}
 \caption{Khối hiệu chỉnh micro trên màn hình kiểm tra trước giờ thi}
 \label{fig:ui_audio}
 \end{figure}
@@ -321,39 +325,48 @@ Hình~\ref{fig:ui_phone} là trang camera phụ trên điện thoại. Thí sinh
 
 \begin{figure}[H]
 \centering
-\hinh[0.4\textwidth]{ui_phone.png}{Trang camera phụ trên điện thoại}
-\caption{Trang camera phụ trên điện thoại}
+\hinh[0.36\textwidth]{ui_phone.png}{Trang camera phụ trên điện thoại}
+\caption{Trang camera phụ ở kích thước màn hình điện thoại (camera giả lập)}
 \label{fig:ui_phone}
 \end{figure}
 
-Hình~\ref{fig:ui_monitor} là màn hình giám sát một ca thi. Mỗi ô thể hiện hai ảnh trực tiếp, điểm rủi ro và các luật đang kích hoạt của một thí sinh; luồng cảnh báo bên phải hiển thị ảnh chú thích của từng cảnh báo.
+Hình~\ref{fig:ui_exam} là màn hình làm bài. Đáp án được lưu ngay khi chọn; cột bên phải hiển thị thời gian còn lại, số câu đã trả lời, hình webcam của chính thí sinh và mức âm thanh.
+
+\begin{figure}[H]
+\centering
+\hinh[0.85\textwidth]{ui_exam.png}{Màn hình làm bài thi}
+\caption{Màn hình làm bài thi (camera giả lập)}
+\label{fig:ui_exam}
+\end{figure}
+
+Hình~\ref{fig:ui_monitor} là màn hình giám sát một ca thi. Mỗi ô thể hiện hai ảnh trực tiếp, đèn tín hiệu, số cảnh báo chưa duyệt, các luật đang kích hoạt, độ lệch đồng bộ và băng thông của một thí sinh; luồng cảnh báo bên phải hiển thị ảnh chú thích của từng cảnh báo.
 
 \begin{figure}[H]
 \centering
 \hinh{ui_monitor.png}{Màn hình giám sát ca thi}
-\caption{Màn hình giám sát ca thi}
+\caption{Màn hình giám sát ca thi (camera giả lập)}
 \label{fig:ui_monitor}
 \end{figure}
 
-Hình~\ref{fig:ui_attempt} là màn hình chi tiết một lượt thi. Khu vực bằng chứng phát lại đoạn video ghép hai camera quanh thời điểm sự kiện kèm trình phát âm thanh; nhãn ``Xác nhận 2 góc'' cho biết sự kiện được cả hai camera xác nhận, sự kiện âm thanh có nhãn micro. Giám thị xác nhận hoặc bác bỏ, và điểm rủi ro được tính lại ngay.
+Hình~\ref{fig:ui_attempt} là màn hình chi tiết một lượt thi. Khu vực bằng chứng phát lại đoạn video ghép hai camera quanh thời điểm sự kiện kèm trình phát âm thanh; nhãn ``Xác nhận 2 góc'' cho biết sự kiện được cả hai camera xác nhận, sự kiện âm thanh có nhãn micro. Giám thị xác nhận hoặc bác bỏ, và đèn tín hiệu được tính lại ngay. Trong ví dụ này, sự kiện ``Tay dưới gầm bàn'' xuất hiện vì cảnh bàn học vẽ minh họa không có hai tay, còn sự kiện ``Mất camera'' và ``Rời tab'' sinh ra khi trang thi được tải lại trong lúc thử.
 
 \begin{figure}[H]
 \centering
 \hinh{ui_attempt.png}{Màn hình chi tiết lượt thi và bằng chứng}
-\caption{Màn hình chi tiết lượt thi và bằng chứng}
+\caption{Màn hình chi tiết lượt thi và bằng chứng (camera giả lập)}
 \label{fig:ui_attempt}
 \end{figure}
 
 \section{Kiểm thử}
 \label{section:kiem_thu}
-Hệ thống được kiểm thử ở ba mức. \textbf{Kiểm thử đơn vị} dùng pytest cho các thành phần không phụ thuộc mô hình: đóng gói và giải mã gói khung hình, gói âm thanh, bảng mã $\mu$-law; bộ đệm vòng (cửa sổ thời gian, khung đến trễ); bộ đồng bộ (ghép trong ngưỡng dung sai, không ghép khi vượt ngưỡng); ước lượng độ lệch đồng hồ; ước lượng hướng nhìn từ điểm mốc và hệ số biểu cảm giả lập (dấu, bất biến khi nghiêng đầu, góc hiệu dụng, cử động miệng); risk engine (mức xác nhận, ngưỡng thời gian theo từng mức, phản bác, dung sai chập chờn, xác thực định kỳ, nhìn xuống được hoặc không được camera phụ xác nhận, liếc mắt lặp lại); các luật âm thanh và máy trạng thái tạm dừng (tạm dừng, tự tiếp tục, lần dừng thứ 4 cần giám thị, khôi phục trạng thái từ CSDL, bù thời gian); tính Config Key và kiểm tra header SEB, vé WebSocket; lịch chạy mô hình theo tần suất và thuật toán so khớp sự kiện của công cụ đánh giá. Các API được kiểm thử bằng máy khách HTTP của FastAPI: bắt buộc đồng ý trước khi bắt đầu, giới hạn đăng nhập sai, danh sách CORS, tự xóa bằng chứng, nâng cấp CSDL cũ, chặn tải đề khi tạm dừng và giám thị mở lại. Các ca kiểm thử risk engine và luật âm thanh được thiết kế theo kỹ thuật \emph{phân lớp tương đương} và \emph{giá trị biên} trên thời lượng hành vi. Toàn bộ 72 ca kiểm thử tự động đều đạt.
+Hệ thống được kiểm thử ở ba mức. \textbf{Kiểm thử đơn vị} dùng pytest cho các thành phần không phụ thuộc mô hình: đóng gói và giải mã gói khung hình, gói âm thanh, bảng mã $\mu$-law; bộ đệm vòng (cửa sổ thời gian, khung đến trễ); bộ đồng bộ (ghép trong ngưỡng dung sai, không ghép khi vượt ngưỡng); ước lượng độ lệch đồng hồ; ước lượng hướng nhìn từ điểm mốc và hệ số biểu cảm giả lập (dấu, bất biến khi nghiêng đầu, góc hiệu dụng, cử động miệng); risk engine (mức xác nhận, ngưỡng thời gian theo từng mức, phản bác, dung sai chập chờn, xác thực định kỳ, nhìn xuống được hoặc không được camera phụ xác nhận, liếc mắt lặp lại); các luật âm thanh và máy trạng thái tạm dừng (tạm dừng, tự tiếp tục, lần dừng thứ 4 cần giám thị, khôi phục trạng thái từ CSDL, bù thời gian); tính Config Key và kiểm tra header SEB, vé WebSocket; lịch chạy mô hình theo tần suất và thuật toán so khớp sự kiện của công cụ đánh giá. Các API được kiểm thử bằng máy khách HTTP của FastAPI: bắt buộc đồng ý trước khi bắt đầu, giới hạn đăng nhập sai, danh sách CORS, tự xóa bằng chứng, nâng cấp CSDL cũ, chặn tải đề khi tạm dừng và giám thị mở lại, thí sinh tự đăng ký, cách tính đèn tín hiệu, và việc điện thoại với webcam USB thay thế nhau khi cùng làm camera phụ. Việc sinh CA nội bộ, chứng chỉ máy chủ và bộ kịch bản quay cũng có ca kiểm thử riêng. Các ca kiểm thử risk engine và luật âm thanh được thiết kế theo kỹ thuật \emph{phân lớp tương đương} và \emph{giá trị biên} trên thời lượng hành vi. Toàn bộ 82 ca kiểm thử tự động đều đạt.
 
-\textbf{Kiểm thử tích hợp} dùng tập lệnh thí sinh giả lập phát hai tệp video và một luồng âm thanh tổng hợp qua WebSocket thật tới máy chủ, chụp theo đúng lưới thời gian như trình duyệt, kiểm tra toàn bộ luồng đăng nhập, đồng ý, xác thực khuôn mặt, kết nối camera, hiệu chỉnh micro, bắt đầu thi, phát cảnh báo, lưu ảnh, đoạn video, tệp WAV, tạm dừng, tiếp tục và nộp bài. Phép kiểm thử được chạy ở chế độ phát triển và ở chế độ production trên máy cục bộ, trong đó header SEB được tập lệnh tự tính từ Config Key của ca thi. \textbf{Kiểm thử hệ thống} thủ công trên trình duyệt máy tính và điện thoại thật theo các kịch bản của Bảng~\ref{tab:kiem_thu}; các kịch bản phụ thuộc thiết bị thật (SEB thật, micro thật, Safari trên iOS) chưa được thực hiện và được đánh dấu tương ứng.
+\textbf{Kiểm thử tích hợp} dùng tập lệnh thí sinh giả lập phát hai tệp video và một luồng âm thanh tổng hợp qua WebSocket thật tới máy chủ, chụp theo đúng lưới thời gian như trình duyệt, kiểm tra toàn bộ luồng đăng nhập, đồng ý, xác thực khuôn mặt, kết nối camera, hiệu chỉnh micro, bắt đầu thi, phát cảnh báo, lưu ảnh, đoạn video, tệp WAV, tạm dừng, tiếp tục và nộp bài. Phép kiểm thử được chạy ở chế độ phát triển và ở chế độ production trên máy cục bộ, trong đó header SEB được tập lệnh tự tính từ Config Key của ca thi. \textbf{Kiểm thử hệ thống} chạy giao diện thật trên trình duyệt Microsoft Edge với camera và micro giả lập, đi hết luồng của thí sinh, trang camera phụ và giám thị. Bảng~\ref{tab:kiem_thu} và Bảng~\ref{tab:kiem_thu_2} liệt kê các ca chính; các ca phụ thuộc thiết bị thật (SEB, micro, điện thoại Android và iOS) chưa được thực hiện và được đánh dấu tương ứng.
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{|p{0.6cm}|p{5.2cm}|p{5.2cm}|p{1.6cm}|}
+\begin{tabular}{|p{0.8cm}|p{5.1cm}|p{5.1cm}|p{2.2cm}|}
 \hline
 \textbf{STT} & \textbf{Kịch bản} & \textbf{Kết quả mong đợi} & \textbf{Kết quả} \\ \hline
 1 & Xác thực khuôn mặt với đúng người & Thành công, hiển thị độ tương đồng & Đạt \\ \hline
@@ -363,74 +376,93 @@ Hệ thống được kiểm thử ở ba mức. \textbf{Kiểm thử đơn vị
 5 & Phát video: rời khỏi khung hình 8 s ở cả hai camera & Cảnh báo vắng mặt, xác nhận 2 góc, kèm ảnh và clip & Đạt \\ \hline
 6 & Phát video: hai người xuất hiện 6 s & Cảnh báo người thứ hai sau khoảng 1,6 s & Đạt \\ \hline
 7 & Mất mặt ở camera chính nhưng camera phụ vẫn thấy người & Không cảnh báo vắng mặt trước 15 s & Đạt (kiểm thử đơn vị) \\ \hline
-8 & Giám thị bác bỏ một cảnh báo & Điểm rủi ro giảm tương ứng & Đạt \\ \hline
-9 & Ngắt kết nối điện thoại giữa giờ thi & Sự kiện mất camera, giám sát tiếp với 1 camera & \TODO{} \\ \hline
-10 & Tải lại trang khi đang làm bài & Giữ nguyên đáp án và thời gian còn lại & \TODO{} \\ \hline
-11 & Hết giờ làm bài & Tự động nộp bài và chấm điểm & \TODO{} \\ \hline
+8 & Giám thị bác bỏ một cảnh báo & Đèn tín hiệu và điểm rủi ro được tính lại & Đạt \\ \hline
+9 & Đóng trang camera phụ giữa giờ thi & Sự kiện mất camera, giám sát tiếp với 1 camera & Đạt (camera giả lập) \\ \hline
+10 & Tải lại trang khi đang làm bài & Giữ nguyên đáp án và thời gian còn lại & Đạt \\ \hline
+% SAU KHI SỬA LỖI ĐIỂM (candidate.py, hàm submit) và chạy lại ca 11: đổi cột cuối thành "Đạt" và bỏ đoạn "Một lỗi còn tồn tại" bên dưới.
+11 & Hết giờ làm bài & Tự động nộp bài và chấm điểm & Đạt một phần: tự nộp đúng giờ, điểm chưa được lưu \\ \hline
 12 & Gọi API lượt thi không có header SEB (production) & Từ chối, mã 403 \texttt{SEB\_REQUIRED}, trang hiện hướng dẫn tải \texttt{.seb} & Đạt (header giả lập) \\ \hline
 13 & Header SEB tính đúng qua \texttt{X-Forwarded-*} của reverse proxy, hoặc qua biến JS dự phòng & Chấp nhận & Đạt (header giả lập) \\ \hline
 14 & Dùng lại vé WebSocket camera chính hoặc dùng vé quá 60 s & Từ chối kết nối & Đạt (kiểm thử đơn vị) \\ \hline
+\end{tabular}
+\caption{Các ca kiểm thử hệ thống: xác thực, giám sát hình ảnh, SEB}
+\label{tab:kiem_thu}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{0.8cm}|p{5.1cm}|p{5.1cm}|p{2.2cm}|}
+\hline
+\textbf{STT} & \textbf{Kịch bản} & \textbf{Kết quả mong đợi} & \textbf{Kết quả} \\ \hline
 15 & Mở tệp \texttt{.seb} bằng SEB thật trên Windows/macOS, bật camera và micro trong SEB & Vào được trang thi, camera và micro hoạt động & \TODO{} \\ \hline
 16 & Bắt đầu thi khi chưa đồng ý thu hình, thu âm & Từ chối bắt đầu & Đạt \\ \hline
 17 & Âm thanh ồn vượt ngưỡng $\ge$ 1,5 s (âm thanh tổng hợp) & Tạm dừng, chặn tải đề; yên lặng 5 s thì tự tiếp tục, hạn nộp lùi đúng bằng thời gian dừng; có tệp WAV & Đạt \\ \hline
 18 & Lần tạm dừng thứ 4 & Không tự tiếp tục, giám thị mở lại được & Đạt (kiểm thử đơn vị, API) \\ \hline
 19 & Có giọng nói $\ge$ 2 s khi camera chính thấy mặt nhưng miệng không cử động & Sự kiện ``Có giọng nói nhưng thí sinh không mấp máy miệng'' & Đạt (kiểm thử đơn vị) \\ \hline
-20 & Hiệu chỉnh và các luật âm thanh với micro thật, thí sinh đọc nhỏ, người khác nhắc bài & Đọc nhỏ không bị cảnh báo; giọng người khác bị cảnh báo & \TODO{} \\ \hline
+20 & Đo ồn nền và các luật âm thanh với micro thật, thí sinh đọc nhỏ, người khác nhắc bài & Đọc nhỏ không bị cảnh báo; giọng người khác bị cảnh báo & \TODO{} \\ \hline
 21 & Yêu cầu từ origin không nằm trong danh sách CORS & Trình duyệt chặn (không có header cho phép) & Đạt \\ \hline
 22 & Đăng nhập sai 5 lần trong 5 phút & Lần tiếp theo bị từ chối, mã 429 & Đạt \\ \hline
 23 & Hai camera giả lập chụp theo lưới 5 Hz & Khung của hai camera cùng mốc, không bỏ mốc khi mạng tốt & Đạt (xem Bảng~\ref{tab:luoi_dong_bo}) \\ \hline
 24 & Giả lập nghẽn mạng ở client & Hạ bậc chất lượng 512 $\rightarrow$ 320 điểm ảnh rồi mới giảm tần số chụp, khung vẫn nằm đúng mốc & Đạt (giả lập) \\ \hline
 25 & Thiết bị thật trên Internet gia đình (Android, iOS Safari) & Đồng bộ và thích ứng chất lượng như giả lập & \TODO{} \\ \hline
+26 & Chọn webcam USB làm camera phụ, đổi qua lại với điện thoại, tải lại trang & Mỗi lúc chỉ một nguồn được nhận, nguồn cũ bị đóng với mã 4410; cả hai camera giữ 5 khung/s & Đạt (webcam giả lập) \\ \hline
+27 & Thí sinh tự đăng ký tài khoản & Chỉ tạo được vai trò thí sinh; chưa thấy ca thi nào trước khi được giám thị thêm & Đạt (kiểm thử API) \\ \hline
 \end{tabular}
-\caption{Một số trường hợp kiểm thử hệ thống}
-\label{tab:kiem_thu}
+\caption{Các ca kiểm thử hệ thống: âm thanh, đồng bộ, camera phụ và tài khoản}
+\label{tab:kiem_thu_2}
 \end{table}
 
-Trong quá trình kiểm thử đã phát hiện và sửa ba lỗi đáng chú ý. Thứ nhất, lịch chạy mô hình khiến YOLO chạy hai trên ba vòng thay vì một trên ba vòng (Mục~\ref{section:5.3}). Thứ hai, tập lệnh giả lập gọi bắt đầu thi trước khi WebSocket kết nối xong. Thứ ba, khi bổ sung hướng nhìn của mắt, việc kiểm tra dấu trên ảnh thật cho thấy góc pitch tính từ ma trận quay của phiên bản đầu bị \emph{ngược dấu}: thí sinh cúi đầu lại cho pitch dương. Lỗi này không lộ ra ở phiên bản trước vì luật cũ xét cả hai chiều cúi và ngẩng với ngưỡng gần nhau, nhưng sẽ làm sai luật nhìn xuống mới tách riêng; lỗi được sửa bằng cách đổi dấu (Mục~\ref{section:3.2}), quy ước dấu được ghi rõ trong mã nguồn và các ca kiểm thử hướng nhìn dùng cùng quy ước này. Hiện chưa có ca kiểm thử tự động riêng cho phép đổi ma trận quay sang góc Euler trên ảnh thật. \TODO{bổ sung kết quả các ca 9--11, 15, 20, 25 sau khi kiểm thử trên điện thoại, micro và SEB thật}
+Trong quá trình kiểm thử đã phát hiện và sửa ba lỗi đáng chú ý. Thứ nhất, lịch chạy mô hình khiến YOLO chạy hai trên ba vòng thay vì một trên ba vòng (Mục~\ref{section:5.3}). Thứ hai, tập lệnh giả lập gọi bắt đầu thi trước khi WebSocket kết nối xong. Thứ ba, khi bổ sung hướng nhìn của mắt, việc kiểm tra dấu trên ảnh thật cho thấy góc pitch tính từ ma trận quay của phiên bản đầu bị \emph{ngược dấu}: thí sinh cúi đầu lại cho pitch dương. Lỗi này không lộ ra ở phiên bản trước vì luật cũ xét cả hai chiều cúi và ngẩng với ngưỡng gần nhau, nhưng sẽ làm sai luật nhìn xuống mới tách riêng; lỗi được sửa bằng cách đổi dấu (Mục~\ref{section:3.2}), quy ước dấu được ghi rõ trong mã nguồn và các ca kiểm thử hướng nhìn dùng cùng quy ước này. Hiện chưa có ca kiểm thử tự động riêng cho phép đổi ma trận quay sang góc Euler trên ảnh thật.
+
+Ở ca 9, sau khi trang camera phụ bị đóng, webcam vẫn giữ 5 khung hình mỗi giây và cảnh báo vắng mặt tiếp theo được phát chỉ từ camera chính sau 5,0~s, đúng ngưỡng $t_{\text{single}}$ của cấu hình một camera. Ở ca 10, trang tải lại xong vẫn giữ hai đáp án đã chọn và đồng hồ chạy tiếp từ thời gian của máy chủ; việc tải lại cũng sinh sự kiện mất camera và rời tab, là hệ quả đúng của thiết kế nhưng giám thị cần biết để không hiểu nhầm.
+
+\textbf{Một lỗi còn tồn tại.} Ca 11 cho thấy khi nộp bài, số câu đúng được tính và hiển thị đúng nhưng \emph{điểm số không được lưu}. Nguyên nhân là hàm nộp bài gán điểm cho bản ghi lượt thi, sau đó nạp lại bản ghi từ CSDL để lấy trạng thái tạm dừng mới nhất trước khi lưu, nên giá trị điểm vừa gán bị ghi đè. Cách khắc phục là gán điểm sau bước nạp lại; thử nghiệm trên một bản sao mã nguồn xác nhận cách này trả về đúng điểm. Lỗi không bị bộ kiểm thử tự động phát hiện vì chưa có ca nào kiểm tra điểm sau khi nộp, nên cần bổ sung ca kiểm thử này. Các ca 15, 20 và 25 cần thiết bị thật và sẽ được thực hiện trước khi đưa hệ thống vào sử dụng.
 
 \section{Triển khai}
 \label{section:trien_khai}
 \subsection{Lựa chọn phương án triển khai}
-Vì thí sinh thi tại nhà, môi trường chính của hệ thống là production trên Internet. Phương án được chọn gồm hai phần tách biệt (Hình~\ref{fig:trien_khai}): giao diện React đã biên dịch được đặt trên Vercel với tên miền \texttt{<tên>.vercel.app}, còn máy chủ chạy trên một máy ảo AWS EC2 đặt tại Local Zone Hà Nội (\texttt{ap-southeast-1-han-1a}), đóng gói bằng Docker Compose gồm hai dịch vụ: Caddy và máy chủ ứng dụng. Trình duyệt tải trang tĩnh từ Vercel, sau đó mọi yêu cầu API và WebSocket (video, âm thanh) đi thẳng tới Caddy ở cổng 443 của máy ảo; Caddy chuyển tiếp qua mạng Docker nội bộ tới máy chủ ứng dụng chạy HTTP ở cổng 8000, cổng này không mở ra ngoài. Tên miền của máy chủ là \texttt{<EIP>.sslip.io} để Caddy xin được chứng chỉ Let's Encrypt cho địa chỉ IP tĩnh của máy ảo. CSDL và bằng chứng nằm trên ổ EBS của máy ảo, được chụp snapshot hằng ngày và lưu cũng tại Hà Nội.
+Vì thí sinh thi tại nhà, môi trường chính của hệ thống được thiết kế là production trên Internet. Tính đến thời điểm hoàn thành báo cáo, gói triển khai (Dockerfile, Docker Compose, cấu hình Caddy, tập lệnh) đã được chuẩn bị, và chế độ production của máy chủ đã được chạy thử trên máy cục bộ; hệ thống \emph{chưa} được đưa lên máy ảo AWS thật. Phương án được chọn gồm hai phần tách biệt (Hình~\ref{fig:trien_khai}): giao diện React đã biên dịch được đặt trên Vercel với tên miền \texttt{<tên>.vercel.app}, còn máy chủ chạy trên một máy ảo AWS EC2 đặt tại Local Zone Hà Nội (\texttt{ap-southeast-1-han-1a}), đóng gói bằng Docker Compose gồm hai dịch vụ: Caddy và máy chủ ứng dụng. Trình duyệt tải trang tĩnh từ Vercel, sau đó mọi yêu cầu API và WebSocket (video, âm thanh) đi thẳng tới Caddy ở cổng 443 của máy ảo; Caddy chuyển tiếp qua mạng Docker nội bộ tới máy chủ ứng dụng chạy HTTP ở cổng 8000, cổng này không mở ra ngoài. Tên miền của máy chủ là \texttt{<EIP>.sslip.io} để Caddy xin được chứng chỉ Let's Encrypt cho địa chỉ IP tĩnh của máy ảo. CSDL và bằng chứng nằm trên ổ EBS của máy ảo, được chụp snapshot hằng ngày và lưu cũng tại Hà Nội.
 
 \begin{figure}[H]
 \centering
+\resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
   blk/.style={draw, rounded corners, align=center, font=\small, minimum height=0.85cm, fill=white},
   grp/.style={draw, dashed, rounded corners, inner sep=7pt},
   >=Stealth]
   % Người dùng
-  \node[blk, minimum width=3.2cm] (pc) at (0,3.0) {Máy tính thí sinh\\SEB: webcam + micro};
-  \node[blk, minimum width=3.2cm] (ph) at (0,1.2) {Điện thoại\\(trình duyệt thường)};
-  \node[blk, minimum width=3.2cm] (gt) at (0,-0.6) {Giám thị\\(trình duyệt)};
+  \node[blk, minimum width=3.2cm] (pc) at (-1.8,3.0) {Máy tính thí sinh\\SEB: webcam + micro};
+  \node[blk, minimum width=3.2cm] (ph) at (-1.8,1.2) {Điện thoại\\(trình duyệt thường)};
+  \node[blk, minimum width=3.2cm] (gt) at (-1.8,-0.6) {Giám thị\\(trình duyệt)};
   % Vercel
-  \node[blk, minimum width=3.4cm, fill=gray!10] (vc) at (5.0,4.7) {Vercel CDN\\\texttt{<tên>.vercel.app}\\(tệp tĩnh React)};
+  \node[blk, minimum width=3.4cm, fill=gray!10] (vc) at (5.0,5.2) {Vercel CDN\\\texttt{<tên>.vercel.app}\\(tệp tĩnh React)};
   % EC2
   \node[blk, minimum width=3.0cm] (cd) at (5.0,1.2) {Caddy :443\\HTTPS, WSS};
-  \node[blk, minimum width=3.0cm] (be) at (9.4,1.2) {Máy chủ FastAPI\\:8000 (HTTP)};
-  \node[blk, minimum width=3.0cm] (eb) at (9.4,-0.9) {EBS: \texttt{/srv/thi/data}\\CSDL, bằng chứng};
-  \node[blk, minimum width=3.0cm, fill=gray!10] (le) at (9.4,4.7) {Let's Encrypt\\(ACME)};
+  \node[blk, minimum width=3.0cm] (be) at (10.2,1.2) {Máy chủ FastAPI\\:8000 (HTTP)};
+  \node[blk, minimum width=3.0cm] (eb) at (10.2,-0.9) {EBS: \texttt{/srv/thi/data}\\CSDL, bằng chứng};
+  \node[blk, minimum width=3.0cm, fill=gray!10] (le) at (10.2,5.2) {Let's Encrypt\\(ACME)};
   \node[blk, minimum width=3.0cm, fill=gray!10] (sn) at (5.0,-0.9) {Snapshot EBS\\hằng ngày};
   \begin{scope}[on background layer]
     \node[grp, fit=(cd)(be)] (dk) {};
     \node[font=\scriptsize, anchor=south west] at (dk.north west) {Docker Compose};
-    \node[grp, inner sep=12pt, fit=(dk)(eb)(sn), label={[font=\small]below:EC2 -- Local Zone Hà Nội (\texttt{<EIP>.sslip.io})}] {};
+    \node[grp, inner sep=16pt, fit=(dk)(eb)(sn), label={[font=\small]below:EC2 -- Local Zone Hà Nội (\texttt{<EIP>.sslip.io})}] {};
   \end{scope}
   \draw[->] (pc.north east) -- node[above, sloped, font=\scriptsize]{tải trang} (vc.west);
   \draw[->] (ph.east) ++(0,0.25) -- (vc.south west);
-  \draw[->] (pc.east) -- node[above, sloped, font=\scriptsize]{API, WSS} (cd.west);
+  \draw[->] (pc.east) -- node[pos=0.62, above, sloped, font=\scriptsize]{API, WSS} (cd.west);
   \draw[->] (ph.east) -- (cd.west);
   \draw[->] (gt.east) -- (cd.west);
   \draw[->] (cd) -- node[above, font=\scriptsize]{HTTP/WS} (be);
   \draw[<->] (be) -- (eb);
   \draw[->] (eb) -- (sn);
-  \draw[<->, dashed] (cd.north) -- ++(0,1.0) -| node[pos=0.25, above, font=\scriptsize]{chứng chỉ} (le.south);
-\end{tikzpicture}
+  \draw[<->, dashed] (cd.north) -- ++(0,1.75) -| node[pos=0.25, above, font=\scriptsize]{chứng chỉ} (le.south);
+\end{tikzpicture}}
 \caption{Sơ đồ triển khai production}
 \label{fig:trien_khai}
 \end{figure}
 
-Các lý do chính của lựa chọn này: (i) hệ thống phải truy cập được từ Internet, chạy ổn định và không phụ thuộc máy tính cá nhân; (ii) tên miền \texttt{vercel.app} miễn phí nhưng chỉ trỏ về hạ tầng Vercel, trong khi Vercel không giữ được WebSocket và không chạy được suy luận thị giác máy tính, nên chỉ phần tĩnh được đặt tại đây; giao diện tĩnh không chứa dữ liệu cá nhân; (iii) pipeline chạy CPU liên tục suốt ca thi nên chọn dòng máy tối ưu tính toán (dòng C), không dùng dòng có CPU ``tích lũy'' (T2/T3) vốn bị hạ hiệu năng khi tải kéo dài; (iv) Local Zone Hà Nội cho độ trễ thấp với thí sinh trong nước và giữ dữ liệu cá nhân tại Việt Nam; (v) Caddy tự xin, tự gia hạn chứng chỉ và tự chuyển tiếp WebSocket. Bảng~\ref{tab:phuong_an_trien_khai} tóm tắt các phương án đã cân nhắc và lý do loại.
+Các lý do chính của lựa chọn này: (i) hệ thống phải truy cập được từ Internet, chạy ổn định và không phụ thuộc máy tính cá nhân; (ii) tên miền \texttt{vercel.app} miễn phí nhưng chỉ trỏ về hạ tầng Vercel, trong khi Vercel không giữ được WebSocket và không chạy được suy luận thị giác máy tính, nên chỉ phần tĩnh được đặt tại đây; giao diện tĩnh không chứa dữ liệu cá nhân; (iii) pipeline chạy CPU liên tục suốt ca thi nên chọn dòng máy tối ưu tính toán C7i (Local Zone Hà Nội cũng có M7i và R7i), không dùng dòng có CPU ``tích lũy'' (T2/T3) vốn bị hạ hiệu năng khi tải kéo dài; (iv) Local Zone Hà Nội cho độ trễ thấp với thí sinh trong nước và giữ dữ liệu cá nhân tại Việt Nam; (v) Caddy tự xin, tự gia hạn chứng chỉ và tự chuyển tiếp WebSocket. Bảng~\ref{tab:phuong_an_trien_khai} tóm tắt các phương án đã cân nhắc và lý do loại.
 
 \begin{table}[H]
 \centering
@@ -451,33 +483,54 @@ VPS trong nước & Phương án dự phòng phù hợp; cấu hình triển kha
 \end{table}
 
 \subsection{Cấu hình production}
-Máy chủ chạy ở chế độ production khi đặt biến môi trường \texttt{APP\_ENV=production}. Ở chế độ này, máy chủ không tự sinh chứng chỉ, chạy HTTP sau reverse proxy và tin các header \texttt{X-Forwarded-*} do Caddy gửi (cần thiết để dựng lại URL công khai khi kiểm tra hash SEB); khóa bí mật ký JWT và mật khẩu giám thị bắt buộc lấy từ tệp \texttt{.env} trên máy chủ, thiếu thì máy chủ từ chối khởi động; chỉ tạo một tài khoản giám thị từ biến môi trường, không tạo tài khoản thí sinh mẫu và tập lệnh tạo dữ liệu mẫu từ chối chạy; CORS chỉ cho phép đúng tên miền \texttt{vercel.app} của giao diện; kiểm tra SEB được bật; nhật ký truy cập của máy chủ ứng dụng bị tắt và Caddy được cấu hình che các tham số \texttt{token}, \texttt{ticket} trong chuỗi truy vấn cùng header \texttt{Authorization} trước khi ghi nhật ký. Nhóm bảo mật của máy ảo chỉ mở cổng 80, 443 ra Internet, cổng SSH chỉ mở cho địa chỉ IP của người quản trị. Mô hình thị giác máy tính được tải vào ảnh Docker ngay lúc build. Một tập lệnh triển khai thực hiện lần lượt: kéo mã nguồn mới, build và khởi động lại các dịch vụ, chờ kiểm tra sức khỏe qua \texttt{/api/health} và in nhật ký nếu lỗi.
+Máy chủ chạy ở chế độ production khi biến môi trường \texttt{APP\_ENV} có giá trị \texttt{production}. Ở chế độ này, máy chủ không tự sinh chứng chỉ, chạy HTTP sau reverse proxy và tin các header \texttt{X-Forwarded-*} do Caddy gửi (cần thiết để dựng lại URL công khai khi kiểm tra hash SEB); khóa bí mật ký JWT và mật khẩu giám thị bắt buộc lấy từ tệp \texttt{.env} trên máy chủ, thiếu thì máy chủ từ chối khởi động; chỉ tạo một tài khoản giám thị từ biến môi trường, không tạo tài khoản thí sinh mẫu và tập lệnh tạo dữ liệu mẫu từ chối chạy; CORS chỉ cho phép đúng tên miền \texttt{vercel.app} của giao diện; kiểm tra SEB được bật; nhật ký truy cập của máy chủ ứng dụng bị tắt và Caddy được cấu hình che các tham số \texttt{token}, \texttt{ticket} trong chuỗi truy vấn cùng header \texttt{Authorization} trước khi ghi nhật ký. Nhóm bảo mật của máy ảo chỉ mở cổng 80, 443 ra Internet, cổng SSH chỉ mở cho địa chỉ IP của người quản trị. Mô hình thị giác máy tính được tải vào ảnh Docker ngay lúc build. Một tập lệnh triển khai thực hiện lần lượt: kéo mã nguồn mới, build và khởi động lại các dịch vụ, chờ kiểm tra sức khỏe qua \texttt{/api/health} và in nhật ký nếu lỗi. Gói production dùng SQLite trên ổ EBS vì chỉ có một tiến trình máy chủ; muốn chuyển sang PostgreSQL chỉ cần đặt địa chỉ kết nối trong biến môi trường.
 
 \textbf{Dữ liệu cá nhân.} Căn cứ Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15~\cite{luatbvdlcn2025}, hệ thống áp dụng các biện pháp tối thiểu sau (không thay cho tư vấn pháp lý): màn hình đồng ý trước khi thi nêu rõ thu hình hai camera và thu âm micro, mục đích, thời hạn lưu và người được xem, ô xác nhận không đánh dấu sẵn, máy chủ ghi thời điểm đồng ý và từ chối bắt đầu thi nếu chưa đồng ý; chỉ giám thị xem được bằng chứng; bằng chứng tự xóa sau 30 ngày; dữ liệu và snapshot chỉ nằm ở Local Zone Hà Nội, không sao lưu sang vùng khác.
 
-\textbf{Chế độ dự phòng trong mạng cục bộ.} Khi không có Internet (ví dụ trong buổi bảo vệ), hệ thống chạy bằng Docker Compose trên một máy tính xách tay (AMD Ryzen 7 5800H 8 nhân 16 luồng, 16 GB RAM, không dùng GPU cho suy luận), phục vụ cả API và giao diện trên cổng 8443 qua HTTPS với chứng chỉ tự ký chứa địa chỉ IP mạng cục bộ; máy tính thí sinh và điện thoại kết nối cùng mạng Wi-Fi. Các số đo hiệu năng trong Mục~\ref{section:4.6} được thực hiện trên máy này.
+\textbf{Chế độ dự phòng trong mạng cục bộ.} Khi không có Internet (ví dụ trong buổi bảo vệ), hệ thống chạy trên một máy tính xách tay, trực tiếp hoặc bằng Docker Compose với hai dịch vụ (máy chủ và PostgreSQL~16), phục vụ cả API và giao diện trên cổng 8443 qua HTTPS; máy tính thí sinh và điện thoại kết nối cùng mạng Wi-Fi. Chứng chỉ của máy chủ do một CA nội bộ ký và được ký lại tự động khi địa chỉ IP thay đổi hoặc sắp hết hạn, nên điện thoại chỉ cần cài chứng chỉ CA một lần (Mục~\ref{section:5.1}). Các số đo trong Mục~\ref{section:4.6} được thực hiện khi chạy trực tiếp (không qua Docker) trên máy AMD Ryzen 7 5800H 8 nhân 16 luồng, 16 GB RAM, không dùng GPU cho suy luận.
 
-\TODO{bổ sung thông số máy ảo thực tế đã tạo (loại máy, vCPU, RAM, ổ đĩa), kết quả đo chịu tải với N = 1, 5, 10, 20 thí sinh giả lập (CPU, RAM, độ trễ, số khung bị bỏ, băng thông vào), số thí sinh tối đa mỗi ca và chi phí ước tính mỗi ca thi}
+Khả năng chịu tải đo trên máy tính xách tay được trình bày ở Mục~\ref{subsection:4.6.chiu_tai}. \TODO{sau khi tạo máy ảo AWS: loại máy, vCPU, RAM, ổ đĩa; đo chịu tải trên máy đó; chi phí ước tính mỗi ca thi}
 
 \section{Đánh giá thực nghiệm}
 \label{section:4.6}
 \subsection{Bộ dữ liệu thử nghiệm}
-Do không có bộ dữ liệu công khai nào gồm video đồng bộ từ webcam và camera cạnh bàn trong bối cảnh thi trực tuyến, đồ án tự xây dựng bộ video theo kịch bản. Mỗi kịch bản dài 2--5 phút, gồm cả các đoạn làm bài bình thường có hành vi dễ gây nhầm (cúi xuống viết nháp, nhìn bàn phím lâu, chống cằm, uống nước, nhìn lên suy nghĩ, đọc nhỏ câu hỏi) và các đoạn diễn các hành vi gian lận, trong đó có các hành vi mới bổ sung: nhìn xuống đùi (đầu và mắt cùng chúc xuống), liếc mắt ra ngoài lặp lại nhiều lần, người khác nhắc bài và tiếng ồn lớn. Điện thoại được đặt ở cạnh ngắn của bàn, cao hơn mặt bàn khoảng 30--50~cm, đổi bên trái/phải giữa các buổi quay. Video được thu bằng chính hệ thống ở chế độ ghi dữ liệu thô, nên hai luồng đã được đồng bộ theo đồng hồ máy chủ. Thời điểm bắt đầu và kết thúc của từng hành vi được gán nhãn thủ công. Quy trình chi tiết được trình bày trong Phụ lục~B.
-
-\TODO{Bảng mô tả bộ dữ liệu: số kịch bản, tổng thời lượng, số người diễn, số bối cảnh/điều kiện ánh sáng, số đoạn hành vi theo từng loại}
-
-\subsection{Phương pháp đánh giá}
-Mỗi kịch bản được phát lại qua đúng pipeline của hệ thống ở tần suất 5 vòng mỗi giây. Pipeline thị giác máy tính chỉ chạy một lần trên cả hai camera; sau đó risk engine được chạy hai lần trên cùng chuỗi quan sát: lần thứ nhất chỉ dùng camera chính (mô phỏng hệ thống một webcam), lần thứ hai dùng cả hai camera. Nhờ vậy, khác biệt giữa hai cấu hình chỉ đến từ phần kết hợp đa góc nhìn. Một cảnh báo được tính là đúng nếu thời điểm phát nằm trong khoảng từ 1 giây trước khi hành vi bắt đầu đến 3 giây sau khi hành vi kết thúc; các cảnh báo lặp lại trên cùng một đoạn hành vi không bị tính là báo động nhầm. Chi tiết phương pháp được trình bày ở Mục~\ref{section:5.4}.
-
-Các hành vi được chấm bằng công cụ phát lại offline gồm chín luật theo thời gian (trong đó có luật nhìn xuống mới tách riêng) và sự kiện liếc mắt lặp lại. Với liếc mắt lặp lại, một nhãn là một đoạn thời gian trong đó người diễn liếc ra ngoài nhiều lần liên tiếp; cảnh báo được tính đúng nếu rơi vào cửa sổ của đoạn đó. Các sự kiện âm thanh chưa được đưa vào công cụ phát lại vì dữ liệu thô hiện chỉ gồm khung hình; kế hoạch đánh giá cho nhóm này là chạy trực tuyến theo kịch bản (đọc nhỏ, nói to, người khác nhắc bài khi thí sinh không mấp máy miệng, tiếng ồn) với micro thật và đếm số cảnh báo đúng, sai trên mỗi kịch bản, đồng thời đo số lần tạm dừng nhầm do tiếng ồn sinh hoạt thông thường. \TODO{kết quả đánh giá các sự kiện âm thanh theo kịch bản với micro thật: số cảnh báo đúng/sai cho LOUD\_SPEECH, OTHER\_VOICE, LOUD\_NOISE; số lần tạm dừng nhầm mỗi giờ}
-
-\subsection{Kết quả độ chính xác}
-Bảng~\ref{tab:prf} trình bày precision, recall và F1 theo từng loại hành vi cho hai cấu hình.
+Do không có bộ dữ liệu công khai nào gồm video đồng bộ từ webcam và camera cạnh bàn trong bối cảnh thi trực tuyến, đồ án tự thiết kế một bộ dữ liệu theo kịch bản (Bảng~\ref{tab:bo_kich_ban}). Mỗi kịch bản dài khoảng 4 phút, xen kẽ các đoạn diễn hành vi gian lận với các đoạn làm bài bình thường \emph{dễ gây nhầm}: cúi xuống viết nháp, nhìn bàn phím, chống cằm, uống nước, nhìn lên suy nghĩ, có người đi ngang phía xa, ánh sáng thay đổi. Các đoạn dễ gây nhầm được cố ý kéo dài vượt ngưỡng của cấu hình một camera để đo khả năng phản bác của camera phụ. Hai kịch bản cuối chỉ gồm làm bài bình thường, dùng để đo tỷ lệ báo động nhầm. Điện thoại đặt ở cạnh ngắn của bàn, cao hơn mặt bàn khoảng 30--50~cm, đổi bên trái, phải giữa các buổi quay. Video được thu bằng chính hệ thống ở chế độ ghi dữ liệu thô, nên hai luồng đã đồng bộ theo đồng hồ máy chủ. Nhãn được sinh từ kịch bản rồi dịch theo một cái vỗ tay ở đầu video. Quy trình chi tiết được trình bày trong Phụ lục~B.
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{|p{4.2cm}|c|ccc|ccc|}
+\begin{tabular}{|p{5.6cm}|p{8.2cm}|}
+\hline
+\textbf{Thuộc tính} & \textbf{Giá trị theo thiết kế} \\ \hline
+Số kịch bản / tổng thời lượng & 12 / 47 phút (2 kịch bản làm bài bình thường) \\ \hline
+Người diễn / bối cảnh & 3 người (có người đeo kính) / 2 phòng, ban ngày và buổi tối \\ \hline
+Vắng mặt; người thứ hai & 8; 8 đoạn \\ \hline
+Điện thoại; sách, tài liệu; cầm vật thể & 15; 9; 14 đoạn \\ \hline
+Nhìn xuống; quay đầu, liếc ra ngoài lâu; liếc mắt lặp lại & 10; 8; 8 đoạn \\ \hline
+Tay lên tai, miệng; tay dưới gầm bàn & 10; 15 đoạn \\ \hline
+\textbf{Tổng số nhãn} & \textbf{105} \\ \hline
+\end{tabular}
+\caption{Thiết kế bộ dữ liệu thử nghiệm}
+\label{tab:bo_kich_ban}
+\end{table}
+
+Tính đến thời điểm hoàn thành báo cáo, bộ dữ liệu này \emph{chưa được quay}. Vì vậy các kết quả trong mục này chia làm hai loại: kết quả đã đo được mà không cần người diễn (hiệu năng, đồng bộ, băng thông, chịu tải, kiểm tra cơ chế trên video giả lập), và kết quả độ chính xác trên người thật còn để trống. \TODO{quay 12 kịch bản, cập nhật bảng trên theo dữ liệu thực thu}
+
+\subsection{Phương pháp đánh giá}
+Mỗi kịch bản được phát lại qua đúng pipeline của hệ thống ở tần suất 5 vòng mỗi giây. Pipeline thị giác máy tính chỉ chạy một lần trên cả hai camera; sau đó risk engine được chạy hai lần trên cùng chuỗi quan sát: lần thứ nhất chỉ dùng camera chính (mô phỏng hệ thống một webcam), lần thứ hai dùng cả hai camera. Nhờ vậy, khác biệt giữa hai cấu hình chỉ đến từ phần kết hợp đa góc nhìn. Một cảnh báo được tính là đúng nếu thời điểm phát nằm trong khoảng từ 1 giây trước khi hành vi bắt đầu đến 3 giây sau khi hành vi kết thúc; các cảnh báo lặp lại trên cùng một đoạn hành vi không bị tính là báo động nhầm. Chi tiết phương pháp được trình bày ở Mục~\ref{section:5.4}.
+
+Các hành vi được chấm bằng công cụ phát lại offline gồm chín luật theo thời gian (trong đó có luật nhìn xuống mới tách riêng) và sự kiện liếc mắt lặp lại. Với liếc mắt lặp lại, một nhãn là một đoạn thời gian trong đó người diễn liếc ra ngoài nhiều lần liên tiếp; cảnh báo được tính đúng nếu rơi vào cửa sổ của đoạn đó. Các sự kiện âm thanh chưa được đưa vào công cụ phát lại vì dữ liệu thô hiện chỉ gồm khung hình; kế hoạch đánh giá cho nhóm này là chạy trực tuyến theo kịch bản (đọc nhỏ, nói to, người khác nhắc bài khi thí sinh không mấp máy miệng, tiếng ồn) với micro thật và đếm số cảnh báo đúng, sai trên mỗi kịch bản, đồng thời đo số lần tạm dừng nhầm do tiếng ồn sinh hoạt thông thường. \TODO{kết quả các sự kiện âm thanh với micro thật: số cảnh báo đúng/sai của LOUD\_SPEECH, OTHER\_VOICE, LOUD\_NOISE; số lần tạm dừng nhầm mỗi giờ}
+
+\subsection{Kết quả độ chính xác}
+\textbf{Kiểm tra cơ chế trên video giả lập.} Trước khi có dữ liệu thật, quy trình đánh giá được chạy trên một cặp video giả lập dài 35~s ghép từ ảnh tĩnh, có một đoạn vắng mặt và một đoạn có hai người. Cả hai hành vi được phát hiện ở cả hai cấu hình; cấu hình hai camera cảnh báo sớm hơn, sau 3,0~s so với 5,0~s với vắng mặt và sau 1,6~s so với 3,0~s với người thứ hai. Tuy nhiên cấu hình hai camera có thêm 2 báo nhầm ``Tay dưới gầm bàn'', làm F1 trên video này là 66,7\%, thấp hơn 100\% của cấu hình một camera. Nguyên nhân là video camera phụ chỉ là bản sao của video chính, không có bàn và tay, trong khi luật này coi việc camera phụ không thấy tay là dấu hiệu nghi vấn. Kết quả này cho thấy hai điều: mức giảm độ trễ đúng với thiết kế ngưỡng, và camera phụ chỉ có lợi khi được đặt đúng góc thấy hai tay; đặt sai góc thì nó làm tăng báo nhầm. Video giả lập quá ngắn và không giống người thật nên \emph{không} được dùng để kết luận về độ chính xác.
+
+\textbf{Kết quả trên bộ dữ liệu thử nghiệm.} Bảng~\ref{tab:prf} trình bày precision, recall và F1 theo từng loại hành vi cho hai cấu hình; bảng được công cụ đánh giá sinh tự động sau khi có dữ liệu.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{|p{3.9cm}|c|ccc|ccc|}
 \hline
 \multirow{2}{*}{\textbf{Hành vi}} & \multirow{2}{*}{\textbf{Số nhãn}} & \multicolumn{3}{c|}{\textbf{1 camera}} & \multicolumn{3}{c|}{\textbf{2 camera}} \\
  & & P (\%) & R (\%) & F1 (\%) & P (\%) & R (\%) & F1 (\%) \\ \hline
@@ -488,7 +541,7 @@ Bảng~\ref{tab:prf} trình bày precision, recall và F1 theo từng loại hà
 \label{tab:prf}
 \end{table}
 
-\TODO{Phân tích: hành vi nào cải thiện rõ nhờ camera phụ (dự kiến: tay dưới gầm bàn, điện thoại dưới bàn, người thứ hai đứng phía sau, nhìn xuống đùi so với nhìn bàn phím/viết nháp); hành vi nào không đổi (xác thực danh tính, quay đầu sang ngang, liếc mắt lặp lại); nguyên nhân các trường hợp bỏ sót và báo nhầm còn lại kèm ảnh minh họa. Lưu ý: bảng do eval.evaluate sinh lại sẽ có thêm dòng LOOK\_DOWN và GAZE\_REPEATED}
+Theo thiết kế của các luật, camera phụ được kỳ vọng cải thiện rõ nhất ở các hành vi mà webcam không thấy trực tiếp: tay dưới gầm bàn, điện thoại dưới bàn, người đứng phía sau, và phân biệt nhìn xuống đùi với nhìn bàn phím hoặc viết nháp. Ngược lại, liếc mắt lặp lại chỉ dùng camera chính nên hai cấu hình sẽ cho kết quả như nhau. \TODO{đối chiếu dự đoán này với số liệu thật; nêu nguyên nhân các trường hợp bỏ sót và báo nhầm còn lại kèm ảnh minh họa}
 
 \subsection{Tỷ lệ báo động nhầm và độ trễ cảnh báo}
 Bảng~\ref{tab:fa} so sánh tổng số báo động nhầm, tỷ lệ báo nhầm trên mỗi phút video và độ trễ cảnh báo trung bình của hai cấu hình.
@@ -496,7 +549,7 @@ Bảng~\ref{tab:fa} so sánh tổng số báo động nhầm, tỷ lệ báo nh�
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{|l|c|c|c|}
+\begin{tabular}{|p{5.0cm}|>{\centering\arraybackslash}p{2.6cm}|>{\centering\arraybackslash}p{2.6cm}|>{\centering\arraybackslash}p{2.8cm}|}
 \hline
 \textbf{Cấu hình} & \textbf{Số báo động nhầm} & \textbf{Báo nhầm / phút} & \textbf{Độ trễ cảnh báo TB (s)} \\ \hline
 \bang{ket_qua_fa.tex}
@@ -506,10 +559,10 @@ Bảng~\ref{tab:fa} so sánh tổng số báo động nhầm, tỷ lệ báo nh�
 \label{tab:fa}
 \end{table}
 
-\TODO{Phân tích: mức giảm báo động nhầm; cơ chế phản bác của camera phụ hoạt động ở những tình huống nào (cúi xuống viết nhưng tay vẫn trên bàn, mất mặt ở webcam nhưng camera phụ vẫn thấy người); độ trễ giảm nhờ ngưỡng t\_multi}
+\TODO{phân tích mức giảm báo động nhầm; cơ chế phản bác của camera phụ hoạt động ở những tình huống nào; độ trễ giảm nhờ ngưỡng $t_{\text{multi}}$}
 
 \subsection{Hiệu năng}
-Bảng~\ref{tab:hieu_nang} trình bày thời gian xử lý của từng mô hình trên CPU. \TODO{cập nhật số liệu trên bộ dữ liệu thật}. Trong phép đo sơ bộ trên video giả lập, một vòng xử lý đầy đủ cho hai camera mất trung bình khoảng 95~ms, pipeline đạt khoảng 10 vòng mỗi giây khi chạy hết tốc độ, tức gấp đôi tần suất 5 vòng mỗi giây được cấu hình, với mức sử dụng CPU trung bình khoảng 48\% và bộ nhớ tối đa khoảng 650~MB.
+Bảng~\ref{tab:hieu_nang} trình bày thời gian xử lý của từng mô hình trên CPU, đo khi phát lại cặp video giả lập 35~s ở cấu hình mặc định (ảnh rộng 512 điểm ảnh, chất lượng JPEG 0,6). Thời gian suy luận phụ thuộc chủ yếu vào kích thước ảnh và số khuôn mặt, bàn tay trong khung, nên số đo trên video thật có thể khác đôi chút.
 
 \begin{table}[H]
 \centering
@@ -520,13 +573,29 @@ Bảng~\ref{tab:hieu_nang} trình bày thời gian xử lý của từng mô hì
 \bang{hieu_nang_module.tex}
 \hline
 \end{tabular}
-\caption{Thời gian xử lý của từng module trên CPU (đo sơ bộ với ảnh 640 điểm ảnh, trước khi bật hướng nhìn)}
+\caption{Thời gian xử lý của từng module trên CPU (ảnh 512 điểm ảnh, video giả lập)}
 \label{tab:hieu_nang}
 \end{table}
 
-Số đo trong Bảng~\ref{tab:hieu_nang} được thực hiện trước khi bổ sung hướng nhìn và hạ trần ảnh xuống 512 điểm ảnh. Sau khi bật đầu ra hệ số biểu cảm, Face Landmarker đo được khoảng 7~ms mỗi ảnh, không khác đáng kể so với trước; ảnh nhỏ hơn dự kiến làm giảm thời gian giải mã JPEG và phát hiện khuôn mặt.
+Bảng~\ref{tab:hieu_nang_2} so sánh cấu hình này với cấu hình của phiên bản đầu (ảnh rộng 640 điểm ảnh, chất lượng 0,75) trên cùng video. Hạ kích thước ảnh giảm thời gian một vòng khoảng 25\%, chủ yếu nhờ YuNet nhanh gần gấp đôi, trong khi Face Landmarker, Hand Landmarker và YOLO gần như không đổi vì chúng tự đưa ảnh về kích thước đầu vào cố định. Ở cấu hình mặc định, pipeline đạt 12,3 vòng mỗi giây khi chạy hết tốc độ, gấp gần 2,5 lần tần suất 5 vòng mỗi giây cần cho một thí sinh.
 
-\textbf{Đồng bộ và băng thông.} Bảng~\ref{tab:luoi_dong_bo} trình bày kết quả kiểm thử tích hợp của cơ chế chụp theo lưới thời gian (Mục~\ref{section:5.1}) với hai camera giả lập chạy trên cùng máy với máy chủ, cùng ước tính băng thông theo cấu hình. Vì hai client và máy chủ nằm trên cùng một máy, độ lệch đồng hồ và độ trễ mạng gần như bằng không; số liệu này kiểm chứng tính đúng của cơ chế lưới, chưa phản ánh điều kiện Internet gia đình.
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{6.4cm}|c|c|}
+\hline
+\textbf{Chỉ số} & \textbf{512 px, q = 0,60} & \textbf{640 px, q = 0,75} \\ \hline
+Một vòng, 2 camera: trung bình / p95 (ms) & 77,6 / 113,5 & 104,1 / 157,7 \\ \hline
+YuNet: trung bình / p95 (ms) & 14,3 / 16,4 & 26,5 / 32,4 \\ \hline
+Số vòng mỗi giây khi chạy hết tốc độ & 12,3 & 9,3 \\ \hline
+Bộ nhớ tối đa (MB) & 632 & 646 \\ \hline
+Kích thước trung bình một ảnh JPEG (KB) & 15,3 & 28,8 \\ \hline
+\end{tabular}
+\caption{Ảnh hưởng của kích thước ảnh tới hiệu năng (video giả lập)}
+\label{tab:hieu_nang_2}
+\end{table}
+
+\textbf{Đồng bộ và băng thông.} Bảng~\ref{tab:luoi_dong_bo} trình bày kết quả kiểm thử tích hợp của cơ chế chụp theo lưới thời gian (Mục~\ref{section:5.1}) với hai camera giả lập chạy trên cùng máy với máy chủ, cùng ước tính băng thông theo cấu hình. Vì hai client và máy chủ nằm trên cùng một máy, độ lệch đồng hồ và độ trễ mạng gần như bằng không; số liệu này chỉ kiểm chứng tính đúng của cơ chế lưới. Ảnh hưởng của mạng được đo riêng ở thí nghiệm tiếp theo.
 
 \begin{table}[H]
 \centering
@@ -540,16 +609,55 @@ Số mốc bị bỏ (mạng không nghẽn) & 0 \\ \hline
 Độ lệch giữa hai khung được ghép: trung vị / lớn nhất & 0,5~ms / 8,7~ms \\ \hline
 Dung sai ghép khung ($P/2$) & 100~ms \\ \hline
 Giả lập nghẽn mạng & Hạ bậc 512 $\rightarrow$ 320 điểm ảnh rồi giảm tần số chụp, khung vẫn đúng mốc \\ \hline
-Băng thông ước tính mỗi camera, bậc mặc định (512 điểm ảnh, chất lượng 0,6, 5 khung/s) & khoảng 0,7--1~Mbps \\ \hline
-Băng thông ước tính mỗi camera, cấu hình cũ (640 điểm ảnh, khoảng 8 khung/s) & khoảng 2,5~Mbps \\ \hline
+Băng thông mỗi camera, bậc mặc định (512 điểm ảnh, chất lượng 0,6, 5 khung/s) & 0,61~Mbps với video giả lập; ước tính 0,7--1~Mbps với cảnh thật nhiều chi tiết \\ \hline
+Băng thông mỗi camera, cấu hình cũ (640 điểm ảnh, khoảng 8 khung/s) & 1,84~Mbps với video giả lập; ước tính khoảng 2,5~Mbps với cảnh thật \\ \hline
 Âm thanh ($\mu$-law 8~kHz, gói 200~ms) & 64~kbps (cộng 20 byte phần đầu mỗi gói) \\ \hline
 \end{tabular}
-\caption{Kết quả kiểm thử lưới thời gian chụp với hai camera giả lập và ước tính băng thông}
+\caption{Kiểm thử lưới thời gian chụp với hai camera giả lập trên cùng máy và băng thông}
 \label{tab:luoi_dong_bo}
 \end{table}
 
-\TODO{Bổ sung: đo trên thiết bị thật qua Internet gia đình (điện thoại + máy tính): tốc độ khung mỗi camera, số mốc bị bỏ, độ lệch đồng bộ trung vị/lớn nhất, băng thông đo thực tế mỗi camera, độ trễ từ lúc chụp đến lúc phân tích; CPU/RAM khi có 1, 2, 4 thí sinh đồng thời}
+\textbf{Đồng bộ trên mạng giả lập.} Để so sánh cơ chế lưới với cách làm cũ trong điều kiện gần thực tế hơn, đồ án thực hiện một thí nghiệm với máy chủ thật và các client giả lập dùng cùng thuật toán đồng bộ đồng hồ như trình duyệt. Mỗi chế độ có 10 cặp camera chạy khoảng 20~s ở 5~Hz. Đồng hồ của mỗi thiết bị bị lệch ngẫu nhiên trong khoảng $\pm$2~s. Độ trễ mạng gồm một phần cố định và một phần rung ngẫu nhiên theo phân phối mũ: với webcam là 12~ms cộng rung trung bình 6~ms ở chiều lên, 10~ms cộng 4~ms ở chiều xuống; với điện thoại là 45~ms cộng 20~ms ở chiều lên, 25~ms cộng 10~ms ở chiều xuống. Vì các client chạy trên cùng một máy, thời điểm chụp \emph{thật} của mỗi khung được biết chính xác, nên đo được độ lệch thật giữa hai khung được ghép chứ không chỉ độ lệch theo nhãn. Dung sai ghép là 100~ms ở mọi chế độ. Với hai chế độ chụp theo nhịp riêng, pha của mỗi camera được chọn lại ngẫu nhiên sau mỗi 10 khung để kết quả không phụ thuộc vào một pha may rủi.
 
-Chương này đã trình bày kiến trúc phân tầng với pipeline riêng cho từng lượt thi, thiết kế chi tiết giao diện, lớp và cơ sở dữ liệu, sản phẩm đã xây dựng cùng kết quả kiểm thử, phương án triển khai production trên Vercel và AWS tại Hà Nội, và đánh giá thực nghiệm. Các giải pháp kỹ thuật cốt lõi giúp hệ thống đạt được các kết quả này, bao gồm cơ chế đồng bộ đa camera theo lưới thời gian, risk engine kết hợp hai góc nhìn, giám sát âm thanh kết hợp hình ảnh và tạm dừng tự động, xác thực SEB, lịch chạy mô hình theo tần suất và phương pháp đánh giá phát lại offline, được trình bày chi tiết trong chương tiếp theo.
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{5.6cm}|c|c|c|c|}
+\hline
+\textbf{Chế độ chụp và ghép} & \textbf{Trung vị} & \textbf{p95} & \textbf{Lớn nhất} & \textbf{Ghép / trượt} \\ \hline
+Nhịp riêng, ghép theo thời điểm nhận & 54,3 & 136,3 & 194,3 & 920 / 42 \\ \hline
+Nhịp riêng, ghép theo nhãn thời gian & 52,1 & 103,6 & 107,2 & 962 / 0 \\ \hline
+\textbf{Lưới chung, ghép theo nhãn (đồ án)} & \textbf{9,8} & \textbf{15,1} & \textbf{16,7} & 910 / 0 \\ \hline
+\end{tabular}
+\caption{Độ lệch thời điểm chụp thật (ms) giữa hai khung được ghép trên mạng giả lập}
+\label{tab:dong_bo_mang}
+\end{table}
+
+Bảng~\ref{tab:dong_bo_mang} cho thấy chỉ gắn nhãn thời gian đúng là chưa đủ: nhãn loại được các cặp ghép sai do mạng (giá trị lớn nhất giảm từ 194,3 xuống 107,2~ms) nhưng trung vị gần như không đổi, vì hai camera chụp lệch pha nhau. Lưới chung giảm trung vị hơn 5 lần. Phần lệch còn lại gần bằng sai số ước lượng đồng hồ của điện thoại, có trung vị 10,1~ms và lớn nhất 14,8~ms (của webcam là 0,9 và 3,1~ms); sai số này sinh ra do độ trễ hai chiều của mạng không đối xứng, là giới hạn vốn có của phương pháp kiểu NTP (Mục~\ref{section:3.5}). Thí nghiệm chưa tính độ trễ phơi sáng và xử lý ảnh bên trong mỗi camera, nên độ lệch trên thiết bị thật sẽ lớn hơn. \TODO{đo trên máy tính và điện thoại thật qua Internet gia đình: độ lệch đồng bộ, số mốc bị bỏ, băng thông thực tế mỗi camera}
+
+\subsection{Khả năng chịu tải}
+\label{subsection:4.6.chiu_tai}
+Thí nghiệm chịu tải tăng dần số thí sinh giả lập, mỗi thí sinh gửi hai luồng camera 512 điểm ảnh ở 5~Hz và một luồng âm thanh, giữ 11~s ở mỗi mức. Máy chủ và trình phát tải chạy trên cùng một máy tính xách tay, nên một phần CPU bị trình phát tải chiếm. Bảng~\ref{tab:chiu_tai} trình bày kết quả; độ trễ được tính từ lúc chụp tới lúc phân tích xong.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|*{5}{>{\centering\arraybackslash}p{2.3cm}|}}
+\hline
+\textbf{Số thí sinh} & \textbf{Vòng/s mỗi thí sinh} & \textbf{Độ trễ trung vị / p95 (ms)} & \textbf{CPU máy chủ / toàn máy (\%)} & \textbf{RAM (MB)} \\ \hline
+1 & 4,80 & 202 / 327 & 25 / 37 & 770 \\ \hline
+2 & 4,64 & 220 / 369 & 52 / 65 & 875 \\ \hline
+3 & 4,19 & 299 / 452 & 71 / 87 & 958 \\ \hline
+4 & 3,59 & 363 / 524 & 77 / 96 & 1024 \\ \hline
+6 & 2,48 & 478 / 698 & 77 / 97 & 1116 \\ \hline
+8 & 1,85 & 609 / 1031 & 73 / 94 & 1184 \\ \hline
+\end{tabular}
+\caption{Khả năng chịu tải trên máy AMD Ryzen 7 5800H, không dùng GPU}
+\label{tab:chiu_tai}
+\end{table}
+
+Với tối đa 3 thí sinh, độ trễ p95 vẫn dưới mức 500~ms đặt ra ở Mục~\ref{section:2.4}; tần suất phân tích giảm nhẹ từ 4,8 xuống 4,2 vòng mỗi giây, thấp hơn một chút so với mục tiêu 5 vòng. Từ 4 thí sinh, CPU của máy bão hòa và tần suất giảm nhanh. Hệ thống không bị nghẽn hay mất kết nối khi quá tải mà giảm dần số vòng phân tích, vì mỗi vòng luôn lấy khung hình mới nhất; tuy vậy các luật có ngưỡng ngắn như phát hiện điện thoại (0,6~s) sẽ kém tin cậy hơn. Bộ nhớ chỉ tăng khoảng 60~MB cho mỗi thí sinh nhờ dùng chung các mô hình. Như vậy cấu hình hiện tại phù hợp với ca thi nhỏ; để phục vụ nhiều thí sinh hơn cần máy nhiều nhân hơn, chia thí sinh ra nhiều máy chủ hoặc tăng tốc suy luận bằng OpenVINO, GPU.
+
+Chương này đã trình bày kiến trúc phân tầng với pipeline riêng cho từng lượt thi, thiết kế chi tiết giao diện, lớp và cơ sở dữ liệu, sản phẩm đã xây dựng cùng kết quả kiểm thử, phương án triển khai production trên Vercel và AWS tại Hà Nội, và đánh giá thực nghiệm. Kết quả đo cho thấy lưới thời gian giảm độ lệch giữa hai camera hơn 5 lần trên mạng giả lập, và một máy tính cá nhân không có GPU phục vụ được khoảng 3 thí sinh đồng thời; độ chính xác trên người thật còn chờ dữ liệu. Các giải pháp kỹ thuật cốt lõi giúp hệ thống đạt được các kết quả này, bao gồm cơ chế đồng bộ đa camera theo lưới thời gian, risk engine kết hợp hai góc nhìn, giám sát âm thanh kết hợp hình ảnh và tạm dừng tự động, xác thực SEB, lịch chạy mô hình theo tần suất và phương pháp đánh giá phát lại offline, được trình bày chi tiết trong chương tiếp theo.
 
 \end{document}

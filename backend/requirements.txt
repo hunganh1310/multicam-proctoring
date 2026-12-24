@@ -1,14 +1,16 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
-sqlalchemy>=2.0
-psycopg[binary]>=3.2  # driver PostgreSQL (Docker); dev/test vẫn dùng SQLite
-pydantic-settings>=2.3
-pyjwt>=2.8
-python-multipart>=0.0.9
-numpy>=1.26,<2
-opencv-contrib-python>=4.10  # mediapipe cũng dùng bản contrib
-mediapipe>=0.10.14
-ultralytics>=8.3
-psutil>=5.9
-cryptography>=42
-webrtcvad-wheels>=2.0.14  # VAD cho giám sát âm thanh (có wheel Windows/Linux); thiếu thì tự dùng VAD năng lượng
+# Chốt đúng phiên bản đã kiểm thử (pytest + chạy thật) để build image lúc nào cũng ra cùng kết quả.
+# Nâng cấp: đổi số ở đây, chạy lại pytest và thí sinh giả lập trước khi deploy. torch/torchvision chốt trong Dockerfile.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.10  # driver PostgreSQL (Docker); dev/test vẫn dùng SQLite
+pydantic-settings==2.16.3
+pyjwt==2.15.1
+python-multipart==0.0.34
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86  # mediapipe cũng dùng bản contrib
+mediapipe==1.2.3
+ultralytics==8.4.220
+psutil==7.2.2
+cryptography==50.0.2
+webrtcvad-wheels==2.0.14.post1  # VAD cho giám sát âm thanh (có wheel Windows/Linux); thiếu thì tự dùng VAD năng lượng

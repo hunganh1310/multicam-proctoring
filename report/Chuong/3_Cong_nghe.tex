@@ -23,9 +23,11 @@ Tư thế đầu được dùng để phát hiện thí sinh quay đầu hoặc 
 
 \textbf{MediaPipe Face Landmarker}~\cite{lugaresi2019mediapipe,kartynnik2019facemesh} ước lượng 478 điểm mốc ba chiều trên khuôn mặt và có thể xuất \emph{ma trận biến đổi khuôn mặt} $\mathbf{M}\in\mathbb{R}^{4\times4}$ đưa mô hình mặt chuẩn về vị trí của khuôn mặt trong ảnh. Từ ma trận quay $\mathbf{R}=\mathbf{M}_{1:3,1:3}$, các góc được tính theo
 \begin{equation}
-\text{pitch}=-\operatorname{atan2}(R_{32},R_{33}),\quad
-\text{yaw}=\operatorname{atan2}\!\left(-R_{31},\sqrt{R_{11}^2+R_{21}^2}\right),\quad
-\text{roll}=\operatorname{atan2}(R_{21},R_{11}),
+\begin{aligned}
+\text{pitch}&=-\operatorname{atan2}(R_{32},R_{33}),\\
+\text{yaw}&=\operatorname{atan2}\!\left(-R_{31},\sqrt{R_{11}^2+R_{21}^2}\right),\\
+\text{roll}&=\operatorname{atan2}(R_{21},R_{11}),
+\end{aligned}
 \end{equation}
 với quy ước pitch dương khi thí sinh ngẩng lên và yaw dương khi mặt quay sang phải của ảnh. Dấu trừ ở công thức pitch xuất phát từ hệ tọa độ của mô hình mặt chuẩn (trục $z$ hướng về camera): thành phần $\operatorname{atan2}(R_{32},R_{33})$ dương khi mặt cúi xuống; phiên bản đầu của hệ thống bỏ sót dấu này (xem Mục~\ref{section:kiem_thu}). Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này. Các điểm mốc ở vùng tai và miệng còn được dùng cho luật ``tay đưa lên tai/miệng''.
 
@@ -72,7 +74,7 @@ nhờ đó tín hiệu nhỏ được lượng tử hóa mịn hơn tín hiệu 
 \begin{equation}
 L = 20\log_{10}\sqrt{\frac{1}{N}\sum_{n=1}^{N} x_n^2}\quad\text{(dBFS)},\qquad x_n\in[-1,1],
 \end{equation}
-trong đó 0~dBFS là mức lớn nhất số hóa được. Vì độ nhạy micro và khoảng cách tới miệng khác nhau giữa các thí sinh, các ngưỡng âm thanh của hệ thống được đặt \emph{tương đối} theo mức ồn nền và mức đọc nhỏ đo được của từng người, thay vì một ngưỡng tuyệt đối chung.
+trong đó 0~dBFS là mức lớn nhất số hóa được. Vì tiếng ồn nền của mỗi phòng và độ nhạy của mỗi micro khác nhau, hệ thống đo mức ồn nền trước giờ thi và chỉ xét giọng nói ở những đoạn to hơn mức nền này; ngưỡng nói to và ngưỡng ồn được đặt tương đối theo một mức đọc nhỏ, có giá trị mặc định và thay được theo từng thí sinh (Mục~\ref{section:5.am_thanh}).
 
 \textbf{Phát hiện giọng nói (VAD).} Bộ phát hiện giọng nói của dự án WebRTC, dùng qua thư viện \texttt{py-webrtcvad}~\cite{webrtcvad}, phân loại từng khung 10, 20 hoặc 30~ms là có hay không có tiếng nói dựa trên mô hình hỗn hợp Gauss của năng lượng trên các dải tần, với bốn mức ``khắt khe'' từ 0 đến 3. Bộ này rất nhẹ, chạy trên CPU và không cần mô hình tải về. Hạn chế là nó có thể nhầm một số âm thanh có phổ gần giọng nói như nhạc hoặc tiếng quạt ở mức vừa với tiếng nói. Các bộ VAD dựa trên mạng nơ-ron như Silero VAD chính xác hơn nhưng nặng hơn nhiều lần và cần thêm thư viện suy luận; đồ án chọn WebRTC VAD và giảm nhầm lẫn bằng cách kết hợp với ngưỡng mức ồn nền và với hình ảnh cử động miệng (Mục~\ref{section:5.am_thanh}).
 
@@ -103,7 +105,7 @@ Do hành vi gian lận hiếm trong một buổi thi thực tế, đồ án dùn
 \section{Công nghệ xây dựng ứng dụng}
 \label{section:3.8}
 \subsection{Thu hình ảnh trên trình duyệt và truyền thời gian thực}
-API \texttt{getUserMedia} của chuẩn Media Capture and Streams~\cite{w3cmediacapture} cho phép trang web truy cập camera và micro sau khi người dùng cấp quyền, với điều kiện trang chạy trong \emph{ngữ cảnh an toàn} (HTTPS hoặc \texttt{localhost}). Điều này cho phép điện thoại trở thành camera phụ chỉ bằng trình duyệt, nhưng cũng buộc máy chủ phải phục vụ qua HTTPS với chứng chỉ mà điện thoại tin cậy.
+API \texttt{getUserMedia} của chuẩn Media Capture and Streams~\cite{w3cmediacapture} cho phép trang web truy cập camera và micro sau khi người dùng cấp quyền, với điều kiện trang chạy trong \emph{ngữ cảnh an toàn} (HTTPS hoặc \texttt{localhost}). Điều này cho phép điện thoại trở thành camera phụ chỉ bằng trình duyệt, và cho phép một trang mở đồng thời hai webcam bằng cách chỉ định mã thiết bị, nhưng cũng buộc máy chủ phải phục vụ qua HTTPS với chứng chỉ mà điện thoại tin cậy.
 
 Để truyền khung hình, đồ án so sánh ba phương án. HTTP polling đơn giản nhưng tốn chi phí thiết lập kết nối cho từng ảnh. WebRTC truyền video nén liên khung với độ trễ thấp nhất và băng thông nhỏ nhất, nhưng máy chủ phải giải mã luồng video, khó kiểm soát thời điểm chụp và gắn nhãn thời gian cho từng khung, và cần thêm hạ tầng báo hiệu, máy chủ chuyển tiếp khi đi qua NAT. WebSocket~\cite{rfc6455} cung cấp kênh hai chiều, bền vững trên một kết nối TCP, cho phép gửi từng ảnh JPEG kèm phần đầu nhị phân chứa số thứ tự và nhãn thời gian, đồng thời dùng chung kênh cho âm thanh, thông điệp đồng bộ đồng hồ và cảnh báo. WebSocket được chọn vì kiểm soát được thời điểm chụp của từng khung hình, điều kiện cần cho việc chụp theo lưới thời gian chung giữa hai camera; đổi lại băng thông lớn hơn WebRTC, được bù bằng việc giới hạn ảnh ở chiều rộng tối đa 512 điểm ảnh, 5 khung hình mỗi giây và hạ chất lượng tự động khi mạng nghẽn.
 
@@ -116,7 +118,7 @@ Safe Exam Browser (SEB)~\cite{seb} là trình duyệt mã nguồn mở do ETH Z�
 Các phương án thay thế gồm trình duyệt khóa thương mại (như các phần mềm khóa máy riêng của các hãng thi chứng chỉ) vốn đóng và gắn với nền tảng của hãng; tiện ích mở rộng trình duyệt chỉ giám sát được trong phạm vi trình duyệt và dễ bị vô hiệu hóa; hoặc chỉ dựa vào sự kiện rời tab, toàn màn hình của trình duyệt thường, vốn chỉ phát hiện chứ không ngăn được. SEB được chọn vì miễn phí, mã nguồn mở, phổ biến trong giáo dục (tích hợp sẵn với Moodle) và có cơ chế Config Key được đặc tả công khai để máy chủ tự kiểm chứng.
 
 \subsection{Hạ tầng triển khai: Vercel, AWS Local Zone, Caddy và Let's Encrypt}
-Thí sinh thi tại nhà nên hệ thống phải truy cập được từ Internet với chứng chỉ HTTPS hợp lệ. Giao diện React sau khi biên dịch chỉ là các tệp tĩnh, được đặt trên Vercel~\cite{vercel}, dịch vụ lưu trữ trang tĩnh có mạng phân phối nội dung (CDN) và cấp sẵn tên miền con \texttt{vercel.app} kèm HTTPS. Tuy nhiên Vercel chạy mã phía máy chủ theo mô hình serverless, không giữ được kết nối WebSocket lâu dài và không phù hợp cho suy luận thị giác máy tính liên tục, nên máy chủ được đặt trên máy ảo EC2 của AWS. AWS Local Zones~\cite{awslocalzones} là các vùng hạ tầng mở rộng của một Region đặt gần người dùng cuối; Local Zone Hà Nội cho độ trễ thấp với thí sinh trong nước và giữ dữ liệu tại Việt Nam.
+Thí sinh thi tại nhà nên hệ thống phải truy cập được từ Internet với chứng chỉ HTTPS hợp lệ. Giao diện React sau khi biên dịch chỉ là các tệp tĩnh, được đặt trên Vercel~\cite{vercel}, dịch vụ lưu trữ trang tĩnh có mạng phân phối nội dung (CDN) và cấp sẵn tên miền con \texttt{vercel.app} kèm HTTPS. Tuy nhiên Vercel chạy mã phía máy chủ theo mô hình serverless, không giữ được kết nối WebSocket lâu dài và không phù hợp cho suy luận thị giác máy tính liên tục, nên máy chủ được đặt trên máy ảo EC2 của AWS. AWS Local Zones~\cite{awslocalzones} là các vùng hạ tầng mở rộng của một Region đặt gần người dùng cuối; Local Zone Hà Nội, chính thức hoạt động từ tháng 6 năm 2026, cho độ trễ thấp với thí sinh trong nước và giữ dữ liệu tại Việt Nam.
 
 Trên máy ảo, Caddy~\cite{caddy} đóng vai trò reverse proxy: nhận kết nối HTTPS và WebSocket ở cổng 443 rồi chuyển tiếp tới tiến trình FastAPI trong mạng Docker nội bộ. Caddy tự xin và tự gia hạn chứng chỉ từ Let's Encrypt theo giao thức ACME~\cite{rfc8555}. Vì Let's Encrypt chỉ cấp chứng chỉ cho tên miền, máy chủ dùng dịch vụ \texttt{sslip.io}, vốn phân giải tên dạng \texttt{1-2-3-4.sslip.io} về địa chỉ IP \texttt{1.2.3.4}, để có tên miền miễn phí trỏ về địa chỉ IP tĩnh (EIP) của máy ảo. So với Nginx kết hợp Certbot, Caddy cần ít cấu hình hơn (vài dòng) và tự xử lý nâng cấp WebSocket.
 
@@ -127,7 +129,7 @@ FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ s
 React~\cite{react} được dùng để xây dựng ứng dụng web một trang cho cả thí sinh, điện thoại và giám thị. Mô hình thành phần và hook giúp tái sử dụng các khối như khung video, trình phát bằng chứng và kết nối WebSocket. Vite được dùng làm công cụ đóng gói. Vue hoặc Svelte cũng đáp ứng được yêu cầu; React được chọn vì hệ sinh thái lớn và sinh viên đã quen thuộc.
 
 \subsection{Lưu trữ và đóng gói}
-SQLite~\cite{sqlite} là CSDL quan hệ nhúng, lưu trong một tệp, không cần dịch vụ riêng, phù hợp với mục tiêu chạy trên một máy cá nhân; chế độ ghi WAL cho phép đọc và ghi đồng thời từ nhiều luồng. Truy cập CSDL qua SQLAlchemy nên có thể chuyển sang PostgreSQL khi mở rộng. Ảnh, đoạn video và đoạn âm thanh bằng chứng lưu trên hệ thống tệp, CSDL chỉ lưu đường dẫn. Docker Compose~\cite{docker} đóng gói máy chủ cùng các mô hình thành một dịch vụ; ở chế độ production, tệp cấu hình riêng thêm dịch vụ Caddy, còn ở chế độ mạng cục bộ máy chủ phục vụ luôn giao diện đã biên dịch. Mỗi chế độ khởi chạy bằng một lệnh.
+Hệ thống truy cập CSDL qua SQLAlchemy nên chạy được với hai hệ quản trị, chọn bằng một biến môi trường. SQLite~\cite{sqlite} là CSDL quan hệ nhúng, lưu trong một tệp, không cần dịch vụ riêng; chế độ ghi WAL cho phép nhiều luồng đọc trong khi một luồng ghi. SQLite được dùng khi phát triển, kiểm thử và trong cấu hình production một máy chủ. PostgreSQL~\cite{postgresql} là hệ quản trị CSDL khách--chủ, cho phép nhiều tiến trình ghi đồng thời, được dùng trong gói Docker Compose cho mạng cục bộ và là hướng chuyển đổi khi cần nhiều tiến trình máy chủ. Ảnh, đoạn video và đoạn âm thanh bằng chứng lưu trên hệ thống tệp, CSDL chỉ lưu đường dẫn. Docker Compose~\cite{docker} đóng gói máy chủ cùng các mô hình thành một dịch vụ; ở chế độ production, tệp cấu hình riêng thêm dịch vụ Caddy, còn ở chế độ mạng cục bộ có thêm dịch vụ PostgreSQL và máy chủ phục vụ luôn giao diện đã biên dịch. Mỗi chế độ khởi chạy bằng một lệnh.
 
 \section{Tổng hợp lựa chọn công nghệ}
 Bảng~\ref{tab:tong_hop_cong_nghe} tổng hợp mối liên hệ giữa yêu cầu ở Chương~2 và công nghệ được chọn.
@@ -152,7 +154,7 @@ Phát hiện giọng nói & WebRTC VAD & Silero VAD \\ \hline
 Khóa máy thi & Safe Exam Browser + Config Key & Phần mềm khóa thương mại, tiện ích trình duyệt \\ \hline
 Máy chủ & FastAPI (Python) & Flask, Django Channels, Node.js \\ \hline
 Giao diện & React + Vite & Vue, Svelte \\ \hline
-Lưu trữ, đóng gói & SQLite, Docker Compose & PostgreSQL \\ \hline
+Lưu trữ, đóng gói & SQLite hoặc PostgreSQL qua SQLAlchemy, Docker Compose & MySQL, MongoDB \\ \hline
 Triển khai & Vercel (giao diện) + EC2 Local Zone Hà Nội, Caddy, Let's Encrypt & Toàn bộ trên Vercel, Render, VPS trong nước, Nginx + Certbot \\ \hline
 \end{tabular}
 \caption{Tổng hợp lựa chọn công nghệ}

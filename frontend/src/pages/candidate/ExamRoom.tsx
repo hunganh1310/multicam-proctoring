@@ -22,6 +22,7 @@ export default function ExamRoom() {
   const nav = useNavigate()
   const [qs, setQs] = useState<Q[]>([])
   const loadedRef = useRef(false)
+  const reloadTimer = useRef<number>()
   const [answers, setAnswers] = useState<Record<number, number | null>>({})
   const [remaining, setRemaining] = useState(0)
   const [warning, setWarning] = useState('')
@@ -46,10 +47,16 @@ export default function ExamRoom() {
       setAnswers({ ...p.answers, ...pending.current })
       setRemaining(Math.floor(p.remaining_s))
       loadedRef.current = true
+      setErr((m) => (m.startsWith('Webcam') ? m : ''))
       return true
     } catch (e: any) {
       if (isPaused(e)) { await syncInfo(); return false }
       setErr(e.message)
+      // Mất mạng / máy chủ đang khởi động lại: tự tải lại đề thay vì bắt thí sinh tải lại trang
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) {
+        window.clearTimeout(reloadTimer.current)
+        reloadTimer.current = window.setTimeout(() => { void loadPaper() }, 3000)
+      }
       return false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,7 +119,7 @@ export default function ExamRoom() {
         void onResumedRef.current()
       }
     })
-    return () => { off() }
+    return () => { off(); window.clearTimeout(reloadTimer.current) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attemptId])
 
@@ -128,7 +135,8 @@ export default function ExamRoom() {
     let n = 0
     const t = window.setInterval(() => {
       if (++n % 60 === 0 && !pausedRef.current) void syncInfo()
-      if (pausedRef.current) return
+      // Chưa tải xong đề thì `remaining` vẫn là 0 ban đầu, KHÔNG phải hết giờ -> không được tự nộp bài
+      if (pausedRef.current || !loadedRef.current) return
       setRemaining((r) => {
         if (r <= 1 && !submitted.current) { void submit(true) }
         return Math.max(0, r - 1)
@@ -212,7 +220,7 @@ export default function ExamRoom() {
       <div>
         <div className="panel" style={{ position: 'sticky', top: 16 }}>
           <div className="muted">Thời gian còn lại{paused ? ' (đang dừng)' : ''}</div>
-          <div className="timer" style={{ color: remaining < 60 ? 'var(--danger)' : undefined }}>{mm}:{ss}</div>
+          <div className="timer" style={{ color: loadedRef.current && remaining < 60 ? 'var(--danger)' : undefined }}>{loadedRef.current ? `${mm}:${ss}` : '--:--'}</div>
           <p className="muted">Đã trả lời {done}/{qs.length}{nPending > 0 ? ` · ${nPending} chưa lưu` : ''}</p>
           <VideoView stream={stream} label="Bạn" mirror />
           {side.stream && <div style={{ marginTop: 8 }}><VideoView stream={side.stream} label="Camera phụ" /></div>}

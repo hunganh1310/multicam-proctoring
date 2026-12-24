@@ -32,9 +32,7 @@ hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đ
 | `frontend/` | React + Vite (thí sinh, điện thoại, giám thị) |
 | `report/` | quyển đồ án LaTeX (mẫu SOICT) |
 
-> Hướng dẫn đầy đủ từng bước (chạy local, demo LAN, triển khai production EC2 + Vercel, xử lý sự cố):
-> [HUONG_DAN.md](HUONG_DAN.md).
-> Chạy nhanh để demo (Docker + PostgreSQL + Cloudflare Tunnel): [DEMO.md](DEMO.md).
+> Đưa lên Internet (Vercel + AWS), vận hành và xử lý sự cố: [DEPLOY.md](DEPLOY.md).
 
 ## Chạy trên máy cá nhân (Windows)
 
@@ -78,7 +76,7 @@ Mở `https://localhost:8443`. Dữ liệu (CSDL, bằng chứng) nằm trong vo
 | `PROCTOR_YOLO_EVERY` | 3 | chạy YOLO mỗi N vòng (các module khác mỗi vòng) |
 | `PROCTOR_VERIFY_INTERVAL_S` | 20 | chu kỳ xác thực lại khuôn mặt |
 | `PROCTOR_VERIFY_THRESHOLD` | 0.363 | ngưỡng cosine SFace |
-| `PROCTOR_SYNC_TOLERANCE_MS` | 200 | lệch tối đa khi ghép khung 2 camera |
+| `PROCTOR_SYNC_TOLERANCE_MS` | nửa chu kỳ (100) | lệch tối đa khi ghép khung 2 camera |
 | `PROCTOR_YOLO_MODEL` | yolo11n.pt | đổi sang mô hình đã fine-tune |
 | `PROCTOR_PUBLIC_BASE_URL` | tự phát hiện | URL điện thoại dùng (mã QR) |
 

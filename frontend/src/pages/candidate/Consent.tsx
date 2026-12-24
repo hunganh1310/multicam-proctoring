@@ -47,14 +47,14 @@ export default function Consent({ attemptId, examTitle, requireSide, onDone, onC
           <b>Micro:</b> micro của máy tính được thu liên tục trong giờ thi (bắt buộc) và gửi về máy chủ để phát hiện
           tiếng ồn lớn và giọng nói của người khác. Bạn <b>được đọc nhỏ</b> câu hỏi; nói to sẽ được nhắc nhở, tiếng ồn lớn
           sẽ tự động tạm dừng bài thi (đồng hồ dừng theo) cho tới khi yên lặng trở lại. Trước giờ thi có bước đo tiếng ồn nền
-          và giọng đọc của bạn để đặt ngưỡng.
+          (3 giây im lặng) để đặt ngưỡng.
         </li>
         <li>
           <b>Mục đích:</b> xác thực danh tính và giám sát gian lận bằng thị giác máy tính (phát hiện vắng mặt, người thứ hai,
           điện thoại, tài liệu, quay đầu, nhìn xuống, tiếng ồn, giọng người khác…). Hệ thống chỉ đưa ra cảnh báo; quyết định cuối cùng do giám thị xem xét.
         </li>
         <li>
-          <b>Thời gian lưu:</b> ảnh, đoạn video và đoạn âm thanh bằng chứng (vài giây quanh mỗi cảnh báo) được lưu tối đa
+          <b>Thời gian lưu:</b> ảnh, đoạn video và đoạn âm thanh bằng chứng (vài giây quanh mỗi cảnh báo) được lưu tối đa{' '}
           <b>{days} ngày</b> rồi tự động xoá. Khung hình và âm thanh không thuộc bằng chứng không được lưu lại (trừ khi ca thi bật chế độ thu dữ liệu).
         </li>
         <li><b>Ai được xem:</b> chỉ giám thị phụ trách ca thi này.</li>

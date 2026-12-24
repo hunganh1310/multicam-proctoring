@@ -4,7 +4,7 @@ Trạng thái: `[ ]` chưa làm · `[~]` đang làm · `[x]` xong (ghi cách ki�
 
 ## Đợt 2 — Thi tại nhà: SEB, đồng bộ băng thông thấp, triển khai công khai (chốt 06/12/2026)
 
-Quyết định của người dùng: SEB xác thực bằng Config Key; truyền JPEG qua WebSocket theo lưới thời gian (không WebRTC); frontend trên `vercel.app`, backend EC2 Hà Nội với tên miền `sslip.io`; bằng chứng tự xoá sau 30 ngày; giữ đánh giá P/R/F1.
+Quyết định của người dùng: SEB xác thực bằng Config Key; truyền JPEG qua WebSocket theo lưới thời gian (không WebRTC); frontend trên `vercel.app`, backend EC2 Hà Nội với tên miền `sslip.io`; bằng chứng tự xoá sau 30 ngày; ~~giữ đánh giá P/R/F1~~ (bỏ ngày 25/12/2026, xem Đợt 5).
 
 ### Hợp đồng chung (các agent phải tuân theo, đổi thì báo điều phối)
 
@@ -56,14 +56,13 @@ Production: `run.py` chạy HTTP, không sinh cert; lifespan chỉ tạo 1 tài 
 | 2 | SEB: `.seb`, Config Key, middleware, vé WS | backend-api | — | [x] test_seb + production: 403 SEB_REQUIRED, header qua X-Forwarded-* và JS fallback OK; chưa thử SEB thật |
 | 3 | Lưới thời gian phía server (`hello.capture_hz`, tolerance, stats) + `simulate_client.py` chụp theo lưới, gửi header SEB khi cần | backend-api | — | [x] simulate_client 2 video 35 s: 5 Hz, lệch trung vị 0 ms, 6 cảnh báo; chạy lại với SEB bật + --seb-key OK |
 | 4 | Đồng ý + tự xoá bằng chứng + migrate + giới hạn đăng nhập | backend-api | — | [x] test_api (consent, retention, migrate, limiter) |
-| 5 | `docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/deploy.sh`, `.env.example`, Dockerfile CMD | deployer | hợp đồng env | [x] YAML parse + bash -n OK; chưa build image (máy không có Docker) |
+| 5 | `docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/deploy.sh`, `.env.example`, Dockerfile CMD | deployer | hợp đồng env | [x] YAML parse + bash -n OK; đã build image và chạy thật 25/12/2026 (Đợt 5) |
 | 6 | Frontend: `VITE_API_BASE`, lưới chụp + thích ứng, màn hình đồng ý, xử lý `SEB_REQUIRED`, tải `.seb`/nhập Config Key, hiện kbps/lệch đồng bộ, `vercel.json` | frontend | 1–4 | [x] npm run build; build VITE_API_BASE + grep dist; lưới 2 camera giả lập 59/59 khung cùng mốc, giả lập nghẽn hạ bậc đúng. Chưa thử SEB thật/Safari iOS |
 | 7 | Kiểm chứng end-to-end (dev, SEB tắt; và SEB bật bằng header giả lập) | e2e-verifier | 1–6 | [ ] |
-| 8 | Cập nhật báo cáo: kiến trúc triển khai, SEB, lưới đồng bộ, băng thông | report-writer | 7 | [x] report-writer cập nhật Ch1–6, phụ lục; texcheck OK, 36 TODO chờ dữ liệu thật |
+| 8 | Cập nhật báo cáo: kiến trúc triển khai, SEB, lưới đồng bộ, băng thông | report-writer | 7 | [x] report-writer cập nhật Ch1–6, phụ lục; 23/12/2026: đối chiếu lại với code, điền số đo thật, thêm ảnh giao diện; biên dịch 103 trang không lỗi, texcheck OK, còn 15 TODO chờ dữ liệu/thiết bị thật |
 
 ### Người dùng tự làm
 - Tạo hạ tầng AWS + project Vercel theo `deployment.md`; cài SEB (Windows/macOS) để thử file `.seb` thật.
-- Quay bộ video thử nghiệm (vẫn cần cho P/R/F1).
 
 ## Đợt 3 — Đầu/mắt/tay + giám sát âm thanh (chốt 06/12/2026)
 
@@ -94,6 +93,21 @@ Quyết định người dùng: CV tập trung **đầu, mắt (hướng nhìn),
 | # | Việc | Trạng thái |
 |---|---|---|
 | 13 | Chọn camera phụ: điện thoại (QR) hoặc webcam USB cắm vào máy tính; webcam USB chạy trong trang thi, dùng vé WS, đặt mép bàn ngay trên PreCheck; mỗi lúc một nguồn (4410) | [x] 82 test pass, npm run build; Edge + 2 webcam giả lập: 5 fps mỗi camera, lệch trung vị ~2 ms, đổi nguồn USB ↔ điện thoại, tải lại trang, rút/cắm lại (giả lập sự kiện). Chưa thử webcam USB thật và SEB thật |
+
+## Đợt 5 — Chạy hoàn thiện + hướng dẫn deploy (25/12/2026)
+
+Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1**; chỉ cần ứng dụng chạy trọn vẹn và cảnh báo hoạt động. Công cụ `backend/eval` giữ lại, không bắt buộc chạy.
+
+- [x] Điểm không lưu khi nộp bài (`candidate.py`) — `test_submit_persists_score`; trình duyệt: nộp đúng 2/2 hiện điểm 10.
+- [x] Khởi động lại server giữa giờ thi thì giám sát không chạy tiếp (`service.py get_processor`) — `test_monitoring_resumes_after_server_restart`; container production: restart giữa giờ, camera tự nối lại, cảnh báo Vắng mặt vẫn phát.
+- [x] Đề tải chậm/lỗi mạng thì trang thi tự nộp bài trắng (`ExamRoom.tsx`) — trình duyệt với đề chậm 3 s và 2 lần lỗi mạng.
+- [x] Báo nhầm "Tay dưới gầm bàn" khi camera phụ chưa từng thấy tay (`rules.py`, `engine.py`) — 2 test mới.
+- [x] Màn hình đồng ý: bỏ "giọng đọc", sửa dấu cách.
+- [x] Chốt phiên bản thư viện (`requirements.txt`, `Dockerfile`). Bản không chốt kéo mediapipe 1.5.0 và báo nhầm tay 2 lần trong cùng kịch bản; bản chốt (1.2.3) không báo nhầm.
+- [x] Build image + chạy `docker-compose.prod.yml` thật (Docker Desktop, Caddy cert nội bộ, trang tĩnh khác origin): đủ 6 cảnh báo của kịch bản giả lập (ABSENT, MULTI_PERSON, PHONE, BOOK, LOUD_NOISE, OTHER_VOICE), không thừa, có ảnh/clip/WAV; thêm CAMERA_LOST khi đóng điện thoại. `backup.sh` và lệnh đổi mật khẩu trong `DEPLOY.md` chạy đúng.
+- [x] `DEPLOY.md` ở gốc repo: hướng dẫn AWS + Vercel từng bước, có bảng số thí sinh theo số CPU (khoảng 4 thí sinh cùng lúc; 8 CPU không giúp thêm vì dùng chung mô hình).
+- [ ] Báo cáo: bỏ phần chỉ số, đổi ca 11 thành "Đạt", cập nhật luật tay và 86 test. **Chờ đồng bộ với bản người dùng đang sửa trên Overleaf** rồi mới sửa `report/`.
+- [ ] Người dùng: tạo AWS/Vercel theo `DEPLOY.md`; thử SEB thật, micro thật, điện thoại thật.
 
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).

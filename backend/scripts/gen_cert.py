@@ -150,7 +150,7 @@ def main() -> None:
         return
     ca, ca_key, created = ensure_ca(out, new=args.new_ca)
     if created:
-        print(f"Đã tạo CA nội bộ {out / 'ca.pem'} — cài {out / 'ca.cer'} lên điện thoại (xem HUONG_DAN.md)")
+        print(f"Đã tạo CA nội bộ {out / 'ca.pem'} — cài {out / 'ca.cer'} lên điện thoại")
     issue_leaf(out, ca, ca_key, ips)
     print(f"Đã ký chứng chỉ server cho: localhost, {', '.join(sorted(ips))}"
           + (f"  (lý do: {reason})" if reason and args.if_needed else ""))

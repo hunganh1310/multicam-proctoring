@@ -232,10 +232,10 @@ def submit(attempt_id: int, request: Request, db: Session = Depends(get_db), use
     qs = a.exam.questions
     answers = {x.question_id: x.choice for x in a.answers}
     correct = sum(1 for q in qs if answers.get(q.id) == q.correct_index)
-    a.score = round(10.0 * correct / len(qs), 2) if qs else 0.0
     now = datetime.now(timezone.utc)
     service.end_attempt(a.id)  # dừng luồng xử lý trước để không còn ghi trạng thái tạm dừng
-    db.refresh(a)
+    db.refresh(a)  # nạp lại từ CSDL -> chỉ gán trường mới (điểm, trạng thái) SAU dòng này
+    a.score = round(10.0 * correct / len(qs), 2) if qs else 0.0
     if a.paused_at is not None:  # nộp khi đang dừng -> chốt tổng thời gian dừng
         a.paused_total_s = (a.paused_total_s or 0.0) + max(0.0, (now - as_utc(a.paused_at)).total_seconds())
         a.paused_at = None

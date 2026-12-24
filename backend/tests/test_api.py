@@ -367,3 +367,54 @@ def test_side_camera_phone_and_usb_replace_each_other(client):
                 assert wait(lambda: not get_info()["cameras"]["side"])
     finally:
         service.end_attempt(aid)
+
+def _in_progress_attempt(username: str) -> int:
+    """Lượt thi đang làm (đã xác thực, đã đồng ý) của thí sinh `username` trong ca thi "T"."""
+    from datetime import datetime, timezone
+
+    from app.models import AttemptStatus
+
+    with SessionLocal() as db:
+        u = User(username=username, password_hash=hash_password("pw"), role=Role.candidate)
+        db.add(u)
+        db.flush()
+        a = Attempt(exam_id=exam_id(), user_id=u.id, phone_token=f"tok-{username}", verified=True,
+                    status=AttemptStatus.in_progress, started_at=datetime.now(timezone.utc))
+        db.add(a)
+        db.commit()
+        return a.id
+
+
+def test_submit_persists_score(client, monkeypatch):
+    """Điểm phải được trả về VÀ lưu vào CSDL (từng bị db.refresh ghi đè thành None)."""
+    from app.streaming.service import service
+
+    monkeypatch.setattr(service, "loop", None)  # test trước đã đóng event loop -> không phát WS
+    hp = login(client, "t_proctor")
+    qs = [{"text": f"Câu {i}", "options": ["a", "b"], "correct_index": 1} for i in range(4)]
+    qids = [q["id"] for q in client.put(f"/api/exams/{exam_id()}/questions", json=qs, headers=hp).json()]
+    aid = _in_progress_attempt("t_cand_score")
+    h = login(client, "t_cand_score")
+    for qid, choice in zip(qids, (1, 1, 1, 0), strict=True):  # đúng 3/4
+        r = client.put(f"/api/attempts/{aid}/answers", json={"question_id": qid, "choice": choice}, headers=h)
+        assert r.status_code == 200, r.text
+    r = client.post(f"/api/attempts/{aid}/submit", headers=h).json()
+    assert (r["score"], r["correct"], r["total"]) == (7.5, 3, 4)
+    assert client.get(f"/api/attempts/{aid}", headers=hp).json()["score"] == 7.5
+    rows = client.get(f"/api/exams/{exam_id()}/results", headers=hp).json()["rows"]
+    assert next(x for x in rows if x["username"] == "t_cand_score")["score"] == 7.5
+
+
+def test_monitoring_resumes_after_server_restart(client, monkeypatch):
+    """Server khởi động lại giữa giờ thi: thí sinh nối lại camera thì giám sát phải tự chạy tiếp."""
+    from app.streaming.service import service
+
+    monkeypatch.setattr(service, "loop", None)
+    aid = _in_progress_attempt("t_cand_restart")
+    assert service.find_processor(aid) is None  # như vừa khởi động lại: chưa có bộ xử lý
+    try:
+        with client.websocket_connect(f"/ws/cam/{aid}/side?token=tok-t_cand_restart") as ws:
+            assert ws.receive_json()["type"] == "hello"
+            assert service.find_processor(aid).active is True
+    finally:
+        service.end_attempt(aid)

@@ -39,6 +39,10 @@ class Context:
     glance_window_s: float = 30.0
     glance_count: int = 5          # số lần liếc trong cửa sổ để cảnh báo
     glance_escalate_s: float = 120.0  # cảnh báo lặp lại trong khoảng này -> severity medium
+    # HANDS_OFF_DESK: số khung camera phụ đã thấy tay (engine đếm). Chưa đủ thì "không thấy tay" chỉ có
+    # nghĩa là góc đặt máy không nhìn được tay -> không biết (None), không phải tay dưới gầm bàn.
+    side_hand_frames: int = 0
+    side_hand_min_frames: int = 3
 
 
 @dataclass
@@ -170,6 +174,8 @@ def ev_hands_off_desk(obs, ctx) -> Evidence:
     ev: Evidence = {}
     if _avail(obs, SIDE):
         off = _feat(obs, SIDE, "hands_off_desk")
+        if off and not _feat(obs, SIDE, "hands_below_desk") and ctx.side_hand_frames < ctx.side_hand_min_frames:
+            off = None
         on = (_feat(obs, SIDE, "hands_on_desk") or 0) >= 1
         ev[SIDE] = True if off else (False if on else None)
     if _avail(obs, MAIN):

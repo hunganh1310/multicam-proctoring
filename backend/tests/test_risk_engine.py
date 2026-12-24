@@ -202,3 +202,26 @@ def test_gaze_repeated_face_lost_cancels_glance():
         seq += [(GLANCE, None)] * 3 + [(noface, None)] + [(STRAIGHT, None)] * 15
     run(e, seq)
     assert "GAZE_REPEATED" not in _types(e)
+
+
+# ---------------------------------------------------------------- tay dưới gầm bàn
+SIDE_NO_HANDS = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": False, "hands_off_desk": True}
+SIDE_ON_DESK = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "hands_off_desk": False}
+
+
+def test_hands_off_desk_needs_camera_that_can_see_hands():
+    """Camera phụ chưa từng thấy tay (đặt sai góc) -> "không biết", không được báo."""
+    e = RiskEngine()
+    t = run(e, [(PRESENT, SIDE_NO_HANDS)] * 100)  # 20 s
+    assert e.alerts == []
+    # đã thấy tay trên bàn rồi tay biến mất -> báo sau 5 s
+    t = run(e, [(PRESENT, SIDE_ON_DESK)] * 5, t=t)
+    run(e, [(PRESENT, SIDE_NO_HANDS)] * 30, t=t)
+    assert [a.type for a in e.alerts] == ["HANDS_OFF_DESK"]
+
+
+def test_hands_below_desk_line_alerts_without_prior_hands():
+    e = RiskEngine()
+    below = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": True, "hands_off_desk": True}
+    run(e, [(PRESENT, below)] * 30)
+    assert "HANDS_OFF_DESK" in [a.type for a in e.alerts]

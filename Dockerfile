@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
 WORKDIR /app/backend
 COPY backend/requirements.txt .
 # PyTorch bản CPU (nhẹ hơn nhiều so với bản CUDA mặc định)
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
     && pip install --no-cache-dir -r requirements.txt
 COPY backend/ .
 RUN python scripts/download_models.py

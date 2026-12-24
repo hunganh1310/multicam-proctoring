@@ -98,6 +98,9 @@ class ProctorService:
                     persist_pause=lambda st, aid=attempt.id: self._persist_pause(aid, st),
                     notify_candidate=lambda msg, aid=attempt.id: self.notify_candidate(aid, msg),
                 )
+                # Server vừa khởi động lại giữa giờ thi: lượt đang làm bài phải được giám sát tiếp ngay khi
+                # camera nối lại (trang thi không gọi /start lần nữa).
+                p.active = attempt.status == AttemptStatus.in_progress
                 p.start()
                 self.processors[attempt.id] = p
             return p
