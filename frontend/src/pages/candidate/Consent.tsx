@@ -40,13 +40,14 @@ export default function Consent({ attemptId, examTitle, requireSide, onDone, onC
       <p>Trước khi kiểm tra thiết bị, vui lòng đọc kỹ cách hệ thống thu và xử lý hình ảnh, âm thanh của bạn:</p>
       <ul className="guide">
         <li>
-          <b>Camera được dùng:</b> webcam của máy tính (chính diện) và camera phụ (điện thoại hoặc webcam USB thứ hai) đặt bên hông/phía sau
-          (quan sát mặt bàn, hai tay, màn hình){requireSide === false ? ' – camera phụ là tùy chọn với ca thi này' : ''}.
+          <b>Camera được dùng:</b> webcam của máy tính (chính diện) và camera phụ (điện thoại hoặc webcam USB thứ hai) đặt bên cạnh bạn
+          (thấy đầu, thân và hai tay){requireSide === false ? ' – camera phụ là tùy chọn với ca thi này' : ''}.
         </li>
         <li>
           <b>Micro:</b> micro của máy tính được thu liên tục trong giờ thi (bắt buộc) và gửi về máy chủ để phát hiện
           tiếng ồn lớn và giọng nói của người khác. Bạn <b>được đọc nhỏ</b> câu hỏi; nói to sẽ được nhắc nhở, tiếng ồn lớn
-          sẽ tự động tạm dừng bài thi (đồng hồ dừng theo) cho tới khi yên lặng trở lại. Trước giờ thi có bước đo tiếng ồn nền
+          sẽ tự động tạm dừng bài thi (đồng hồ dừng theo) cho tới khi yên lặng trở lại. Mất hình camera hoặc mất micro
+          cũng tạm dừng bài thi, cho tới khi giám thị cho tiếp tục. Trước giờ thi có bước đo tiếng ồn nền
           (3 giây im lặng) để đặt ngưỡng.
         </li>
         <li>

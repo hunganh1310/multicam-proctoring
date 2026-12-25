@@ -83,7 +83,7 @@ def extract_observations(sc: Scenario, analyzer: Analyzer, hz: float, verbose: b
                 ts, img = got
                 frames[cam] = Frame(cam, k, ts, ts, _encode(img))
         synced = SyncedSet(t, {c: frames.get(c) for c in ("main", "side")}, {})
-        obs = analyzer.analyze(synced, k, prev, cameras=("main", "side"), desk_line=sc.desk_line)
+        obs = analyzer.analyze(synced, k, prev, cameras=("main", "side"))
         # Lưu bản rút gọn (chỉ đặc trưng) để chạy lại risk engine; bản đầy đủ giữ làm `prev`
         # vì analyze() tái sử dụng kết quả của module không chạy ở vòng này.
         seq.append((t, {c: replace(o, hands=[], faces=[], objects=[]) for c, o in obs.items()}))

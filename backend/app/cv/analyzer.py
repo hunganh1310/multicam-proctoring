@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..streaming.sync import MAIN, SIDE, SyncedSet
-from .types import CameraObservation, Hand, expand, overlap_ratio
+from .types import CameraObservation, expand, overlap_ratio
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +102,6 @@ class Analyzer:
         *,
         cameras: tuple[str, ...] = (MAIN, SIDE),
         verify_ref: np.ndarray | None = None,
-        desk_line: float = 0.62,
     ) -> dict[str, CameraObservation]:
         sch = self.schedule
         t_start = time.perf_counter()
@@ -155,7 +154,7 @@ class Analyzer:
             if cam == MAIN and verify_ref is not None and self.face and obs.faces:
                 emb = self._timed("face_sface", self.face.embed, img, obs.faces[0])
                 obs.identity_sim = self.face.similarity(emb, verify_ref)
-            derive_features(obs, desk_line=desk_line)
+            derive_features(obs)
             out[cam] = obs
         self.timings.add("pipeline_total", (time.perf_counter() - t_start) * 1000)
         return out
@@ -187,16 +186,7 @@ def _update_mouth_hist(obs: CameraObservation, prev: CameraObservation | None) -
     obs.mouth_hist = [(t, v) for t, v in hist if obs.ts - t <= MOUTH_WINDOW_S + 1e-6]
 
 
-def _hand_near_points(hand: Hand, pts: list[tuple[float, float]], radius: float) -> bool:
-    cand = np.vstack([hand.fingertips, hand.points[[0, 9]]])
-    for px, py in pts:
-        d = np.hypot(cand[:, 0] - px, cand[:, 1] - py)
-        if float(d.min()) < radius:
-            return True
-    return False
-
-
-def derive_features(obs: CameraObservation, desk_line: float = 0.62) -> None:
+def derive_features(obs: CameraObservation) -> None:
     f = obs.feats
     w, h = obs.width or 1, obs.height or 1
     faces = [fb for fb in obs.faces if fb.score >= 0.75]
@@ -233,24 +223,7 @@ def derive_features(obs: CameraObservation, desk_line: float = 0.62) -> None:
     else:
         f["mouth_moving"] = None
 
-    # --- tay gần tai/miệng ---
-    near_face = False
-    if obs.hands:
-        if obs.pose is not None and obs.pose.face_width > 0:
-            pts = [obs.pose.ear_l, obs.pose.ear_r, obs.pose.mouth]
-            r = 0.45 * obs.pose.face_width
-            near_face = any(_hand_near_points(hd, pts, r) for hd in obs.hands)
-        else:
-            heads = [expand(fb.bbox, 0.35) for fb in faces]
-            if not heads:  # ước lượng vùng đầu = 22% phía trên của khung người
-                heads = [(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[1] + 0.22 * (p.bbox[3] - p.bbox[1])) for p in persons]
-            for hd in obs.hands:
-                hb = hd.bbox
-                if any(overlap_ratio(head, hb) > 0.3 for head in heads):
-                    near_face = True
-    f["hand_near_face"] = near_face
-
-    # --- cầm vật thể trong tay ---
+    # --- cầm vật thể trong tay (bằng chứng phụ cho LOOK_DOWN/LOOK_AWAY, không cảnh báo riêng) ---
     holding = False
     for hd in obs.hands:
         hb = expand(hd.bbox, 0.25)
@@ -259,18 +232,4 @@ def derive_features(obs: CameraObservation, desk_line: float = 0.62) -> None:
                 holding = True
     f["holding_object"] = holding
 
-    # --- tay dưới gầm bàn / ngoài vùng bàn (có ý nghĩa với camera phụ) ---
-    if obs.camera == SIDE:
-        y_desk = desk_line * h
-        below = [hd for hd in obs.hands if hd.wrist[1] > y_desk]
-        on_desk = [hd for hd in obs.hands if hd.wrist[1] <= y_desk]
-        f["hands_below_desk"] = len(below) > 0
-        f["hands_on_desk"] = len(on_desk)
-        # Không thấy tay nào trong khi có người -> tay ở ngoài vùng quan sát của bàn
-        f["hands_off_desk"] = bool(below) or (bool(persons or faces) and not obs.hands)
-    else:
-        f["hands_below_desk"] = None
-        f["hands_on_desk"] = None
-        # Camera chính: chỉ kết luận khi thấy cổ tay sát mép dưới khung hình
-        f["hands_off_desk"] = True if any(hd.wrist[1] > 0.97 * h for hd in obs.hands) else None
     f["image_diag"] = math.hypot(w, h)

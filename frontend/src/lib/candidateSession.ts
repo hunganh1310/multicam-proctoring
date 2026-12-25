@@ -21,7 +21,7 @@ async function cameraUrl(attemptId: number, camera: 'main' | 'side'): Promise<st
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 404 && camera === 'main') return wsUrl(`/ws/cam/${attemptId}/main?token=${encodeURIComponent(token())}`)
-      if (e.status === 409) throw new FatalStreamError('Bạn đã nộp bài, không gửi camera nữa')
+      if (e.status === 409) throw new FatalStreamError('Bài thi đã kết thúc, không gửi camera nữa', 4409)
       if (e.status === 401 || e.status === 403) {
         throw new FatalStreamError(e.code === 'SEB_REQUIRED' ? 'Cần mở bài thi bằng Safe Exam Browser' : e.message)
       }
@@ -78,6 +78,10 @@ class CandidateSession {
       // Webcam đã lưu không còn: dùng webcam mặc định (thí sinh tự chọn thiết bị thì báo lỗi)
       if (deviceId || !wanted || !['NotFoundError', 'OverconstrainedError'].includes(e?.name)) throw e
       stream = await openCamera('user')
+      if (prefs.source === 'usb' && streamDeviceId(stream) === prefs.sideId) { // không lấy nhầm webcam USB đang làm camera phụ
+        stream.getTracks().forEach((t) => t.stop())
+        throw e
+      }
     }
     if (seq !== this.seq) { // đã bị stop()/mở lại trong lúc chờ quyền camera
       stream.getTracks().forEach((t) => t.stop())
@@ -142,7 +146,7 @@ class CandidateSession {
       url: () => cameraUrl(attemptId, 'side'),
       onStats: (stats) => {
         if (seq !== this.sideSeq) return
-        if (stats.closeCode) { // đã nộp bài, hoặc điện thoại vừa thay làm camera phụ
+        if (stats.closeCode) { // bài thi đã kết thúc, hoặc điện thoại vừa thay làm camera phụ
           this.stopSide()
           this.setSide({ error: stats.lastError })
         } else this.setSide({ ...this.sideState, stats })

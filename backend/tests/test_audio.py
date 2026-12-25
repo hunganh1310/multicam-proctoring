@@ -11,6 +11,7 @@ from app.audio.analysis import VoiceDetector, rms_dbfs
 from app.audio.buffer import AudioRingBuffer, build_audio_packet, is_audio_packet, parse_audio_packet, write_wav
 from app.audio.codec import DECODE_TABLE, mulaw_decode, mulaw_encode
 from app.audio.monitor import AudioMonitor, AudioProfile, clamp_profile
+from app.streaming.pause import PauseState
 from app.utils import remaining_seconds
 
 P = 0.2          # một gói = một mốc lưới 200 ms
@@ -97,10 +98,17 @@ def test_clamp_profile():
 
 # ---------------------------------------------------------------- luật âm thanh
 def feed(mon, t, seconds, db, speech=False, face=None, mouth=None):
+    """Đưa gói âm thanh vào monitor và áp dụng đề nghị dừng/tiếp tục như bộ xử lý."""
     acts = []
     for _ in range(int(round(seconds / P))):
-        acts += mon.update(t, P, db, speech, face, mouth)
+        new = mon.update(t, P, db, speech, face, mouth)
         t += P
+        for a in new:
+            if a.kind == "pause":
+                assert mon.pause.add(a.type, t)
+            elif a.kind == "resume":
+                assert mon.pause.clear(t)
+        acts += new
     return t, acts
 
 
@@ -111,17 +119,17 @@ def kinds(acts):
 def test_loud_noise_pauses_then_auto_resumes():
     mon = AudioMonitor(AudioProfile(-60, -38))   # ngưỡng ồn = max(−28, −20) = −20
     t, acts = feed(mon, 0.0, 1.2, -10)
-    assert acts == [] and not mon.paused            # chưa đủ 1,5 s
+    assert acts == [] and not mon.pause.paused            # chưa đủ 1,5 s
     t, acts = feed(mon, t, 0.6, -10)
     assert kinds(acts) == [("event", "LOUD_NOISE"), ("pause", "LOUD_NOISE")]
-    assert mon.paused and mon.pause_count == 1 and not mon.manual
+    assert mon.pause.paused and mon.pause.count == 1 and not mon.pause.manual
     assert acts[0].start_ts == 0.0 and acts[0].details["threshold_db"] == -20
     t, acts = feed(mon, t, 3.0, -10)               # vẫn ồn khi đang dừng -> không phát thêm
-    assert acts == [] and mon.paused
+    assert acts == [] and mon.pause.paused
     t, acts = feed(mon, t, 4.8, -50)               # yên lặng 4,8 s -> chưa tiếp tục
-    assert acts == [] and mon.paused
+    assert acts == [] and mon.pause.paused
     t, acts = feed(mon, t, 0.2, -50)               # đủ 5 s
-    assert kinds(acts) == [("resume", "auto")] and not mon.paused
+    assert kinds(acts) == [("resume", "auto")] and not mon.pause.paused
 
 
 def test_loud_noise_short_dip_still_continuous():
@@ -142,24 +150,23 @@ def test_fourth_pause_needs_proctor():
     t = 0.0
     for i in range(1, 4):
         t, acts = feed(mon, t, 1.6, -10)
-        assert mon.paused and mon.pause_count == i and not mon.manual
+        assert mon.pause.paused and mon.pause.count == i and not mon.pause.manual
         t, acts = feed(mon, t, 5.0, -50)
         assert kinds(acts)[-1] == ("resume", "auto")
     t, acts = feed(mon, t, 1.6, -10)
-    assert mon.pause_count == 4 and mon.manual and acts[-1].details["manual_resume"] is True
+    assert mon.pause.count == 4 and mon.pause.manual
     t, acts = feed(mon, t, 30.0, -50)              # yên lặng bao lâu cũng không tự tiếp tục
-    assert acts == [] and mon.paused
-    act = mon.manual_resume(t)
-    assert act is not None and act.type == "proctor" and not mon.paused
-    assert mon.manual_resume(t) is None             # không đang dừng
+    assert acts == [] and mon.pause.paused
+    assert mon.pause.clear(t) and not mon.pause.paused
+    assert not mon.pause.clear(t)                  # không đang dừng
 
 
 def test_restored_pause_state_from_db():
-    mon = AudioMonitor(paused=True, pause_count=4)
-    assert mon.paused and mon.manual
+    mon = AudioMonitor(pause=PauseState(0.0, 0.0, 4, 4, ("LOUD_NOISE",)))
+    assert mon.pause.paused and mon.pause.manual
     _, acts = feed(mon, 0.0, 10.0, -50)
     assert acts == []
-    mon = AudioMonitor(paused=True, pause_count=2)
+    mon = AudioMonitor(pause=PauseState(0.0, 0.0, 4, 2, ("LOUD_NOISE",)))   # 4 lần dừng nhưng chỉ 2 lần vì ồn
     _, acts = feed(mon, 0.0, 5.0, -50)
     assert kinds(acts) == [("resume", "auto")]
 
@@ -186,7 +193,7 @@ def test_whisper_reading_is_allowed():
     """Đọc nhỏ: có giọng + miệng mấp máy + độ to ≤ speech_db + 6 -> không có sự kiện nào."""
     mon = AudioMonitor(AudioProfile(-60, -38))
     _, acts = feed(mon, 0.0, 30.0, -36, speech=True, face=True, mouth=True)
-    assert acts == [] and not mon.paused
+    assert acts == [] and not mon.pause.paused
 
 
 def test_loud_speech_after_3s():
@@ -254,10 +261,10 @@ def test_processor_audio_pipeline_pause_and_wav(monkeypatch):
         p.push_audio(parse_audio_packet(build_audio_packet(seq, t0 + seq * P, synth.loud_noise(N)), recv_ts=time.time()))
         seq += 1
     p.process_audio(time.time())
-    assert p.monitor.paused and p.paused_at is not None
+    assert p.pause.paused and p.pause.noise_count == 1
     assert [a.type for a in alerts] == ["LOUD_NOISE"] and alerts[0].cameras == ["mic"]
     assert notes[-1]["type"] == "pause" and notes[-1]["reason"] == "LOUD_NOISE"
-    assert persisted[-1]["pause_count"] == 1 and persisted[-1]["paused_at"]
+    assert persisted[-1].count == 1 and persisted[-1].paused_at
     st = p.status()
     assert st["paused"] and st["pause_count"] == 1 and st["audio"]["db"] > -20 and st["audio"]["speech_db"] == -38
     # WAV bằng chứng được ghi (luồng nền, clip_after_s = 0)
@@ -267,7 +274,7 @@ def test_processor_audio_pipeline_pause_and_wav(monkeypatch):
     wav = alerts[0].details.get("audio")
     assert wav and (s.evidence_dir / wav).exists() and wav.endswith(".wav")
     # giám thị cho tiếp tục
-    assert p.manual_resume() is True and not p.monitor.paused and p.paused_total_s >= 0
+    assert p.proctor_resume() is True and not p.pause.paused and p.pause.total_s >= 0
     assert notes[-1]["type"] == "resume" and notes[-1]["by"] == "proctor"
-    assert p.manual_resume() is False
+    assert p.proctor_resume() is False
     p.stop()

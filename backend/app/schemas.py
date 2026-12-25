@@ -151,13 +151,18 @@ class AttemptOut(ORM):
     status: str
     verified: bool
     verify_score: float | None
-    desk_line: float
     consent_at: datetime | None = None
     started_at: datetime | None
     submitted_at: datetime | None
     score: float | None
+    # Giám thị đã dừng bài thi (status vẫn là submitted)
+    terminated: bool = False
+    terminate_reason: str | None = None
+    terminated_at: datetime | None = None
     risk_score: float
     paused: bool = False
+    pause_reason: str | None = None     # xem streaming/pause.py
+    pause_manual: bool = False          # chỉ giám thị mở lại được
     pause_count: int = 0
     paused_total_s: float = 0.0
     n_events: int = 0
@@ -182,8 +187,9 @@ class BrowserEventIn(BaseModel):
     details: dict = {}
 
 
-class DeskLineIn(BaseModel):
-    desk_line: float = Field(ge=0.1, le=0.95)
+class TerminateIn(BaseModel):
+    """Giám thị dừng hẳn bài thi: lý do không bắt buộc; nếu có sẽ hiện cho thí sinh."""
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
 
 class AudioProfileIn(BaseModel):

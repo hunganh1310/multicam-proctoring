@@ -8,6 +8,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 from ..auth import user_from_token
 from ..config import get_settings
@@ -25,7 +26,7 @@ router = APIRouter()
 # Mã đóng WebSocket (gửi SAU khi accept để trình duyệt nhận được mã, thay vì chỉ thấy 1006)
 WS_BAD_CAMERA = 4400
 WS_UNAUTHORIZED = 4401
-WS_SUBMITTED = 4409
+WS_SUBMITTED = 4409     # đã nộp bài hoặc bị giám thị đình chỉ
 WS_REPLACED = 4410      # camera phụ đã được thay bằng một kết nối mới hơn (điện thoại <-> webcam USB)
 
 _closing: set[asyncio.Task] = set()  # giữ tham chiếu để task đóng kết nối không bị thu gom
@@ -103,6 +104,9 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
         await ws.close(code=code)
         return
     proc = service.get_processor(attempt)
+    if proc is None:  # vừa kết thúc giữa lúc xác thực và lúc này
+        await ws.close(code=WS_SUBMITTED)
+        return
     if camera == "side":
         # Mỗi lúc chỉ một nguồn camera phụ: kết nối mới thay kết nối cũ để hai góc quay không trộn vào một bộ đệm
         old = service.side_conns.get(attempt_id)
@@ -120,15 +124,18 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
     if camera == "main":  # âm thanh gửi chung WS camera chính (gói AUD1)
         hello["audio"] = {"codec": "mulaw", "rate": SAMPLE_RATE, "channels": CHANNELS,
                           "chunk_ms": round(1000.0 / get_settings().effective_capture_hz)}
-    await ws.send_text(json.dumps(hello))
-    if camera == "main" and proc.monitor.paused:  # kết nối lại khi đang tạm dừng -> báo ngay
-        await ws.send_text(json.dumps(proc.pause_message()))
     n = 0
     try:
+        await ws.send_text(json.dumps(hello))
+        if (camera == "main" and proc.pause.paused  # kết nối lại khi đang tạm dừng -> báo ngay
+                and ws.application_state == WebSocketState.CONNECTED):
+            await ws.send_text(json.dumps(proc.pause.message()))
         while True:
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 break
+            if ws.application_state != WebSocketState.CONNECTED:
+                break  # server đã đóng (bài thi bị đình chỉ), bỏ các gói tới muộn
             if camera == "side" and service.side_conns.get(attempt_id) is not ws:
                 break  # đã bị thay bằng nguồn khác
             if msg.get("bytes") is not None:

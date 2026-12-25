@@ -3,11 +3,11 @@ name: run-eval
 description: Chạy đánh giá offline trên bộ video thử nghiệm (P/R/F1, báo động nhầm 1 vs 2 camera, độ trễ, FPS/CPU/RAM) và sinh bảng LaTeX vào report/Bang. Dùng khi người dùng có dữ liệu quay mới, đổi luật/ngưỡng, hoặc cần số liệu cho Chương 4.
 ---
 
-Định dạng dữ liệu và giao thức quay: `backend/eval/README.md`. Mỗi kịch bản là một thư mục chứa `main.mp4` + `side.mp4` + `meta.json` (`side_offset_s`, `desk_line`) + `labels.csv` (`type,start,end` giây theo camera chính), hoặc bản ghi thô từ ca thi bật "Ghi toàn bộ khung hình" (`data/recordings/<attempt>/`).
+Định dạng dữ liệu và giao thức quay: `backend/eval/README.md`. Mỗi kịch bản là một thư mục chứa `main.mp4` + `side.mp4` + `meta.json` (`side_offset_s`) + `labels.csv` (`type,start,end` giây theo camera chính), hoặc bản ghi thô từ ca thi bật "Ghi toàn bộ khung hình" (`data/recordings/<attempt>/`).
 
 ## Các bước (trong `backend/`)
 
-1. Kiểm tra dữ liệu: mỗi thư mục có đủ tệp; nhãn trong `labels.csv` thuộc danh sách luật ở `app/risk/rules.py::RULES` (ABSENT, MULTI_PERSON, PHONE, BOOK, LOOK_AWAY, HAND_NEAR_FACE, HANDS_OFF_DESK, HOLDING_OBJECT). Báo các nhãn lạ.
+1. Kiểm tra dữ liệu: mỗi thư mục có đủ tệp; nhãn trong `labels.csv` thuộc danh sách luật ở `app/risk/rules.py::RULES` (ABSENT, MULTI_PERSON, PHONE, BOOK, LOOK_DOWN, LOOK_AWAY) hoặc `PATTERN_LABELS` (GAZE_REPEATED). Nhãn của luật đã bỏ (`RETIRED_LABELS`: HANDS_OFF_DESK, HAND_NEAR_FACE, HOLDING_OBJECT) được bỏ qua khi chấm. Báo các nhãn lạ khác.
 2. Trích quan sát + chạy engine (chạy nền nếu nhiều video, CV mất vài phút/kịch bản):
    ```bash
    .venv/Scripts/python -X utf8 -m eval.run_offline <dir1> <dir2> ... [--hz 5]

@@ -53,6 +53,11 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("attempts", "paused_total_s", "FLOAT DEFAULT 0"),
     ("attempts", "pause_count", "INTEGER DEFAULT 0"),
     ("attempts", "audio_profile", "JSON"),
+    ("attempts", "terminated_at", "DATETIME"),
+    ("attempts", "terminated_by", "INTEGER"),
+    ("attempts", "terminate_reason", "VARCHAR(500)"),
+    ("attempts", "pause_reason", "VARCHAR(32)"),
+    ("attempts", "noise_pause_count", "INTEGER DEFAULT 0"),
     ("events", "evidence_audio", "VARCHAR(256)"),
 ]
 
@@ -74,6 +79,8 @@ def migrate(bind=None) -> list[str]:
                     sqltype = sqltype.replace("DATETIME", "TIMESTAMP WITH TIME ZONE")
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {sqltype}"))
                 added.append(f"{table}.{col}")
+        if "attempts.noise_pause_count" in added:  # trước đây chỉ có dừng vì ồn -> giữ đúng số lần đã đếm
+            conn.execute(text("UPDATE attempts SET noise_pause_count = COALESCE(pause_count, 0)"))
     if added:
         logging.getLogger(__name__).info("Đã migrate DB, thêm cột: %s", ", ".join(added))
     return added

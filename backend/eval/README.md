@@ -5,7 +5,7 @@
 Mỗi **kịch bản** (scenario) là một lần quay 2–5 phút bằng hai camera cùng lúc:
 
 - `main`: webcam laptop chính diện (như khi làm bài).
-- `side`: điện thoại đặt bên hông/phía sau, thấy mặt bàn, hai tay, màn hình.
+- `side`: điện thoại hoặc webcam rời đặt bên cạnh, thấy đầu, thân và hai tay.
 
 Hai cách thu:
 
@@ -19,10 +19,10 @@ cái trước cả hai camera** để đồng bộ; đo thời điểm vỗ tay 
 `side_offset_s = t_main - t_side` vào `meta.json`:
 
 ```json
-{"side_offset_s": 0.0, "desk_line": 0.62, "note": "Phòng 1, ánh sáng tự nhiên"}
+{"side_offset_s": 0.0, "note": "Phòng 1, ánh sáng tự nhiên"}
 ```
 
-`desk_line`: vị trí mép bàn trên ảnh camera phụ (tỷ lệ chiều cao 0–1).
+`meta.json` cũ còn khoá `desk_line` (mép bàn, đã bỏ) vẫn đọc được, giá trị bị bỏ qua.
 
 ### Danh sách hành vi và kịch bản gợi ý
 
@@ -32,12 +32,12 @@ cái trước cả hai camera** để đồng bộ; đo thời điểm vỗ tay 
 | `MULTI_PERSON` | Người thứ hai | Một người khác bước vào phía sau/bên cạnh |
 | `PHONE` | Dùng điện thoại | Cầm điện thoại xem trên bàn / dưới bàn |
 | `BOOK` | Xem sách/tài liệu | Mở sách, tờ giấy ghi chú trên bàn |
-| `LOOK_DOWN` | Nhìn xuống dưới bàn/đùi lâu | Cúi đầu và/hoặc liếc mắt xuống đùi, gầm bàn ≥ 6 s (có thể kèm tay dưới bàn) |
+| `LOOK_DOWN` | Nhìn xuống dưới bàn/đùi lâu | Cúi đầu và/hoặc liếc mắt xuống bàn/đùi ≥ 6 s |
 | `LOOK_AWAY` | Quay đầu/liếc mắt ra ngoài lâu | Quay đầu hoặc chỉ liếc mắt sang trái/phải, nhìn lên ≥ 5 s |
-| `HAND_NEAR_FACE` | Tay lên tai/miệng | Giả vờ nghe tai nghe, che miệng nói |
-| `HANDS_OFF_DESK` | Tay dưới gầm bàn | Đưa tay xuống dưới mép bàn ≥ 6 s |
-| `HOLDING_OBJECT` | Cầm vật thể | Cầm điện thoại/giấy trong tay |
 | `GAZE_REPEATED` | Liếc mắt ra ngoài lặp lại | Liếc nhanh (0,3–2 s) sang bên hoặc xuống rồi quay lại màn hình, ≥ 5 lần trong 30 s; gán nhãn cả đoạn |
+
+Các luật `HANDS_OFF_DESK`, `HAND_NEAR_FACE`, `HOLDING_OBJECT` đã bỏ: nhãn của chúng trong `labels.csv` cũ
+được bỏ qua khi đánh giá, không tính là bỏ sót. Cầm điện thoại/sách vẫn gắn nhãn `PHONE`/`BOOK`.
 
 Lưu ý: từ phiên bản dùng hướng nhìn mắt, nhìn xuống tách khỏi `LOOK_AWAY` thành `LOOK_DOWN`
 (góc tổng hợp = góc đầu + góc mắt, so với tư thế chuẩn 10 mẫu đầu). Nhãn cũ dạng `LOOK_AWAY`
@@ -45,7 +45,7 @@ cho đoạn cúi xuống cần đổi thành `LOOK_DOWN`. Đổi đặc trưng t
 chạy lại `run_offline` **không** `--reuse` vì `obs.pkl` cũ không có `gaze_*`/`yaw_eff`/`pitch_eff`
 (khi thiếu, luật tự lùi về chỉ dùng góc đầu).
 
-Đoạn bình thường nên có cho `LOOK_DOWN`: nhìn bàn phím, viết giấy nháp với hai tay trên bàn
+Đoạn bình thường nên có cho `LOOK_DOWN`: nhìn bàn phím, viết giấy nháp với hai tay thấy rõ
 (camera phụ phải thấy được hai tay để phản bác).
 
 Mỗi kịch bản nên có **cả các đoạn "bình thường dễ gây nhầm"** để đo báo động nhầm: cúi xuống

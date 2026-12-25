@@ -1,23 +1,26 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../../lib/api'
+import { api, attemptStatus } from '../../lib/api'
 
-interface MyExam { exam_id: number; title: string; description: string; duration_min: number; n_questions: number; attempt_id: number | null; status: string; score: number | null }
-
-const STATUS: Record<string, string> = { not_started: 'Chưa thi', checking: 'Đang kiểm tra', pending: 'Chưa thi', in_progress: 'Đang làm bài', submitted: 'Đã nộp' }
+interface MyExam { exam_id: number; title: string; description: string; duration_min: number; n_questions: number; attempt_id: number | null; status: string; score: number | null
+  terminated?: boolean; terminate_reason?: string | null }
 
 export default function CandidateHome() {
   const nav = useNavigate()
   const [exams, setExams] = useState<MyExam[]>([])
   const [err, setErr] = useState('')
 
-  useEffect(() => { api<MyExam[]>('/api/me/exams').then(setExams).catch((e) => setErr(e.message)) }, [])
+  const load = () => api<MyExam[]>('/api/me/exams').then(setExams).catch((e) => setErr(e.message))
+  useEffect(() => { void load() }, [])
 
   async function enter(e: MyExam) {
     try {
       const a = await api(`/api/me/exams/${e.exam_id}/attempt`, { method: 'POST' })
       nav(a.status === 'in_progress' ? `/candidate/attempt/${a.attempt_id}/check?resume=1` : `/candidate/attempt/${a.attempt_id}/check`)
-    } catch (ex: any) { setErr(ex.message) }
+    } catch (ex: any) {
+      setErr(ex.message)
+      if (ex.code === 'TERMINATED') void load()
+    }
   }
 
   return (
@@ -32,8 +35,11 @@ export default function CandidateHome() {
               <td><b>{e.title}</b><div className="muted">{e.description}</div></td>
               <td>{e.duration_min} phút</td>
               <td>{e.n_questions}</td>
-              <td>{STATUS[e.status] ?? e.status}{e.score != null && <> · Điểm {e.score}</>}</td>
-              <td>{e.status !== 'submitted' && <button onClick={() => enter(e)}>{e.status === 'in_progress' ? 'Tiếp tục' : 'Vào phòng thi'}</button>}</td>
+              <td>
+                {attemptStatus(e)}{e.score != null && !e.terminated && <> · Điểm {e.score}</>}
+                {e.terminated && e.terminate_reason && <div className="muted">Lý do: {e.terminate_reason}</div>}
+              </td>
+              <td>{e.status !== 'submitted' && !e.terminated && <button onClick={() => enter(e)}>{e.status === 'in_progress' ? 'Tiếp tục' : 'Vào phòng thi'}</button>}</td>
             </tr>
           ))}
           {!exams.length && <tr><td colSpan={5} className="muted">Bạn chưa được xếp vào ca thi nào. Hãy gửi tên đăng nhập của bạn cho giám thị để được thêm vào ca thi.</td></tr>}

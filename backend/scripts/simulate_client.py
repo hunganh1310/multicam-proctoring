@@ -12,8 +12,8 @@ Dùng để kiểm thử end-to-end, demo khi không có điện thoại, và đ
 
 Âm thanh (gói AUD1 μ-law 8 kHz, 1 gói = 1 mốc lưới) gửi chung WS camera chính. Nguồn theo thứ tự ưu tiên:
 `--audio-synth` (lịch tính từ lúc bắt đầu làm bài; loại: silence | speech | speech_loud | loud),
-`--audio <file.wav>` (đọc bằng `wave`), track âm thanh của video `--main` qua ffmpeg (nếu có trên PATH).
-`--no-audio` để tắt. Trước khi bắt đầu gửi `POST /api/attempts/{id}/audio-profile`.
+`--audio <file.wav>` (đọc bằng `wave`), track âm thanh của video `--main` qua ffmpeg (nếu có trên PATH), cuối cùng
+là im lặng tổng hợp (không có tiếng thì server tự tạm dừng bài thi vì MIC_LOST). `--no-audio`: không gửi gì, để thử MIC_LOST. Trước khi bắt đầu gửi `POST /api/attempts/{id}/audio-profile`.
 
 Chụp theo LƯỚI THỜI GIAN của server (giống frontend): mốc k·P với P = 1000/capture_hz ms
 (capture_hz lấy từ thông điệp `hello`, mặc định 5 Hz), hẹn giờ theo offset đồng hồ ước lượng.
@@ -22,6 +22,7 @@ Nếu khung trước gửi chậm làm lỡ mốc -> bỏ cả mốc đó (khôn
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -38,6 +39,7 @@ from pathlib import Path
 import cv2
 import httpx
 import numpy as np
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +50,7 @@ from app.audio.analysis import rms_dbfs  # noqa: E402
 from app.audio.buffer import SAMPLE_RATE, build_audio_packet  # noqa: E402
 from app.streaming.frames import build_packet  # noqa: E402
 
+WS_ENDED = 4409     # server đóng camera vì bài thi đã nộp / bị giám thị dừng
 DEFAULT_SYNTH = "0-8:silence,8-11:loud,11-20:silence,20-26:speech,26-32:speech_loud,32-40:silence"
 
 SSL = ssl.create_default_context()
@@ -160,7 +163,7 @@ def ffmpeg_audio(video: str) -> np.ndarray | None:
 
 
 def drain_messages(ws, label: str) -> None:
-    """In các thông điệp server gửi thí sinh (pause/resume/warning) mà không chặn."""
+    """In các thông điệp server gửi thí sinh (pause/resume/warning/terminated) mà không chặn."""
     while True:
         try:
             m = ws.recv(timeout=0)
@@ -168,73 +171,88 @@ def drain_messages(ws, label: str) -> None:
             return
         if isinstance(m, str):
             d = json.loads(m)
-            if d.get("type") in ("pause", "resume", "warning"):
+            if d.get("type") in ("pause", "resume", "warning", "terminated"):
                 print(f"[{label}] <- {d}")
 
 
 def stream(url: str, src: str, hz_override: float | None, stop: threading.Event, start_delay: float, loop: bool,
            label: str, width: int, quality: int, audio: AudioSource | None = None):
+    """Phát một camera; server đóng kết nối vì bài thi đã kết thúc (4409) thì dừng gọn cả hai camera."""
+    with connect(url, ssl=SSL if url.startswith("wss") else None, max_size=None, open_timeout=10) as ws:
+        try:
+            _stream(ws, src, hz_override, stop, start_delay, loop, label, width, quality, audio)
+        except ConnectionClosed as e:
+            code = e.rcvd.code if e.rcvd else None
+            if code != WS_ENDED:
+                raise
+            with contextlib.suppress(ConnectionClosed):
+                drain_messages(ws, label)  # thông điệp `terminated` nhận được ngay trước khi đóng
+            print(f"[{label}] server đóng kết nối ({code}): bài thi đã kết thúc")
+            stop.set()
+
+
+def _stream(ws, src: str, hz_override: float | None, stop: threading.Event, start_delay: float, loop: bool,
+            label: str, width: int, quality: int, audio: AudioSource | None = None):
     cap = open_source(src)
     vfps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     is_file = not src.isdigit()
-    with connect(url, ssl=SSL if url.startswith("wss") else None, max_size=None, open_timeout=10) as ws:
-        hello = recv_json(ws, "hello")
-        hz = hz_override or float(hello.get("capture_hz") or 5.0)
-        period = 1.0 / hz
-        off = clock_offset(ws)
-        print(f"[{label}] đã kết nối, lưới {hz:g} Hz (P={period * 1000:.0f} ms), offset {off * 1000:+.1f} ms")
-        if start_delay > 0:
-            time.sleep(start_delay)
-        t_start, seq, dropped = time.time(), 0, 0
-        win_bytes, win_t0, last_stats = 0, time.time(), time.time()
-        a_seq, a_last_k = 0, None
-        n_per = int(round(SAMPLE_RATE * period))
-        while not stop.is_set():
-            # mốc kế tiếp theo đồng hồ server
-            server_now = time.time() + off
-            nxt = math.ceil(server_now / period) * period
-            wait = nxt - off - time.time()
-            if wait > 0:
-                time.sleep(wait)
-            if audio is not None:
-                # mỗi mốc gửi gói âm thanh của chu kỳ vừa qua [nxt − P, nxt); bù các mốc bị lỡ (tối đa 5)
-                k = int(round(nxt / period))
-                first = k - 1 if a_last_k is None else max(a_last_k, k - 5)
-                for kk in range(first, k):
-                    ts_srv = kk * period
-                    pcm = audio.chunk(ts_srv - off, n_per, ts_srv - off - t_start)
-                    ws.send(build_audio_packet(a_seq, ts_srv, pcm))
-                    a_seq += 1
-                a_last_k = k
-                drain_messages(ws, label)
-            late = (time.time() + off) - nxt
-            if late > period / 2:      # lỡ mốc (khung trước gửi chậm) -> bỏ cả mốc
-                dropped += 1
+    hello = recv_json(ws, "hello")
+    hz = hz_override or float(hello.get("capture_hz") or 5.0)
+    period = 1.0 / hz
+    off = clock_offset(ws)
+    print(f"[{label}] đã kết nối, lưới {hz:g} Hz (P={period * 1000:.0f} ms), offset {off * 1000:+.1f} ms")
+    if start_delay > 0:
+        time.sleep(start_delay)
+    t_start, seq, dropped = time.time(), 0, 0
+    win_bytes, win_t0, last_stats = 0, time.time(), time.time()
+    a_seq, a_last_k = 0, None
+    n_per = int(round(SAMPLE_RATE * period))
+    while not stop.is_set():
+        # mốc kế tiếp theo đồng hồ server
+        server_now = time.time() + off
+        nxt = math.ceil(server_now / period) * period
+        wait = nxt - off - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        if audio is not None:
+            # mỗi mốc gửi gói âm thanh của chu kỳ vừa qua [nxt − P, nxt); bù các mốc bị lỡ (tối đa 5)
+            k = int(round(nxt / period))
+            first = k - 1 if a_last_k is None else max(a_last_k, k - 5)
+            for kk in range(first, k):
+                ts_srv = kk * period
+                pcm = audio.chunk(ts_srv - off, n_per, ts_srv - off - t_start)
+                ws.send(build_audio_packet(a_seq, ts_srv, pcm))
+                a_seq += 1
+            a_last_k = k
+        drain_messages(ws, label)
+        late = (time.time() + off) - nxt
+        if late > period / 2:      # lỡ mốc (khung trước gửi chậm) -> bỏ cả mốc
+            dropped += 1
+            continue
+        t_cap = time.time()
+        if is_file:  # bám theo thời gian thực của video
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int((t_cap - t_start) * vfps))
+        ok, img = cap.read()
+        if not ok:
+            if loop and is_file:
+                t_start = time.time()
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 continue
-            t_cap = time.time()
-            if is_file:  # bám theo thời gian thực của video
-                cap.set(cv2.CAP_PROP_POS_FRAMES, int((t_cap - t_start) * vfps))
-            ok, img = cap.read()
-            if not ok:
-                if loop and is_file:
-                    t_start = time.time()
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    continue
-                break
-            h, w = img.shape[:2]
-            if w > width:
-                img = cv2.resize(img, (width, int(h * width / w)))
-            jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
-            # ts = thời điểm chụp thực theo đồng hồ server
-            ws.send(build_packet(seq, t_cap + off, jpg, img.shape[1], img.shape[0]))
-            seq += 1
-            win_bytes += len(jpg)
-            now = time.time()
-            if now - last_stats >= 2.0:
-                kbps = win_bytes * 8 / 1000.0 / max(1e-3, now - win_t0)
-                ws.send(json.dumps({"type": "stats_client", "tier": f"{width}x{quality / 100:.2f}",
-                                    "dropped": dropped, "kbps": round(kbps, 1)}))
-                win_bytes, win_t0, last_stats = 0, now, now
+            break
+        h, w = img.shape[:2]
+        if w > width:
+            img = cv2.resize(img, (width, int(h * width / w)))
+        jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+        # ts = thời điểm chụp thực theo đồng hồ server
+        ws.send(build_packet(seq, t_cap + off, jpg, img.shape[1], img.shape[0]))
+        seq += 1
+        win_bytes += len(jpg)
+        now = time.time()
+        if now - last_stats >= 2.0:
+            kbps = win_bytes * 8 / 1000.0 / max(1e-3, now - win_t0)
+            ws.send(json.dumps({"type": "stats_client", "tier": f"{width}x{quality / 100:.2f}",
+                                "dropped": dropped, "kbps": round(kbps, 1)}))
+            win_bytes, win_t0, last_stats = 0, now, now
     print(f"[{label}] dừng sau {seq} khung, bỏ {dropped} mốc" + (f", {a_seq} gói âm thanh" if audio else ""))
 
 
@@ -266,7 +284,7 @@ def main() -> None:
     ap.add_argument("--audio", default=None, help="file WAV làm nguồn âm thanh")
     ap.add_argument("--audio-synth", nargs="?", const=DEFAULT_SYNTH, default=None,
                     help=f"âm thanh tổng hợp theo lịch 'a-b:loại,...' (giây từ lúc bắt đầu), mặc định: {DEFAULT_SYNTH}")
-    ap.add_argument("--no-audio", action="store_true", help="không gửi âm thanh")
+    ap.add_argument("--no-audio", action="store_true", help="không gửi âm thanh (server sẽ tạm dừng vì MIC_LOST)")
     a = ap.parse_args()
 
     audio: AudioSource | None = None
@@ -283,7 +301,8 @@ def main() -> None:
                 audio = AudioSource(pcm=pcm, loop=a.loop)
                 print(f"Âm thanh: track của {a.main} (ffmpeg, {len(pcm) / SAMPLE_RATE:.1f} s)")
             else:
-                print("Không có nguồn âm thanh (thiếu ffmpeg / video không có tiếng) – dùng --audio hoặc --audio-synth")
+                audio = AudioSource()
+                print("Âm thanh: im lặng tổng hợp (thiếu ffmpeg / video không có tiếng) – đổi bằng --audio hoặc --audio-synth")
 
     hooks = {"request": [seb_hook(a.seb_key)]} if a.seb_key else {}
     http = httpx.Client(base_url=a.server, verify=False, timeout=60, event_hooks=hooks)
@@ -292,6 +311,8 @@ def main() -> None:
     r = http.post(f"/api/me/exams/{a.exam}/attempt")
     if r.status_code == 403 and "SEB_REQUIRED" in r.text:
         sys.exit("Server yêu cầu SEB (SEB_REQUIRED) – chạy lại với --seb-key <Config Key của ca thi>")
+    if r.status_code == 409:
+        sys.exit("Bài thi đã bị giám thị dừng" if "TERMINATED" in r.text else f"Không vào được lượt thi: {r.text}")
     info = r.raise_for_status().json()
     aid = info["attempt_id"]
     phone_token = info["phone_url"].split("t=")[-1]
@@ -348,6 +369,9 @@ def main() -> None:
                 inf = http.get(f"/api/attempts/{aid}/info").json()
             except Exception:  # noqa: BLE001
                 continue
+            if inf.get("terminated"):
+                print("Bài thi bị giám thị dừng, lý do:", inf.get("terminate_reason"))
+                break
             line = (inf.get("paused"), inf.get("pause_count"))
             if line != last_line or int(time.time()) % 5 == 0:
                 t_rel = time.time() - audio.t_ref if audio is not None and audio.t_ref else 0.0

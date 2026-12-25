@@ -221,7 +221,7 @@ chmod 600 .env
 ### 4.5. Chạy
 
 ```bash
-./deploy/deploy.sh
+bash deploy/deploy.sh
 ```
 
 Lần đầu mất khoảng 5–15 phút (tải thư viện và mô hình nhận diện). Thành công khi thấy:
@@ -252,7 +252,7 @@ Nếu chỉ có cảnh báo "chưa truy cập được https://...", chờ 1 ph�
 
 **Thí sinh (máy tính 2, hoặc cửa sổ ẩn danh):**
 1. Mở `https://TEN.vercel.app`, đăng nhập → **Vào phòng thi** → đồng ý → chụp khuôn mặt → hiệu chỉnh micro (3 giây im lặng).
-2. Điện thoại quét mã QR. Đặt điện thoại bên hông, **nhìn thấy hai tay và mặt bàn**, rồi chạm vào ảnh để đặt đường mép bàn.
+2. Điện thoại quét mã QR. Đặt điện thoại bên cạnh, **thấy rõ đầu, thân và hai tay**.
 3. **Bắt đầu làm bài.** Ngồi thẳng, nhìn màn hình khoảng 3 giây đầu để hệ thống lấy tư thế chuẩn.
 
 **Thử từng cảnh báo** và nhìn màn hình giám sát:
@@ -262,15 +262,19 @@ Nếu chỉ có cảnh báo "chưa truy cập được https://...", chờ 1 ph�
 | Giơ điện thoại lên | Điện thoại | 1–2 giây |
 | Người thứ hai vào khung hình | Người thứ hai | 2–3 giây |
 | Rời khỏi ghế | Vắng mặt | 3–5 giây |
-| Quay mặt sang bên | Quay đầu/liếc mắt ra ngoài lâu | 4 giây |
-| Cúi nhìn xuống đùi | Nhìn xuống dưới bàn/đùi lâu | 5 giây |
-| Đặt tay trên bàn, rồi cho cả hai tay xuống gầm bàn | Tay dưới gầm bàn | 5 giây |
+| Quay mặt sang bên | Quay đầu/liếc mắt ra ngoài lâu | 4 giây; 9 giây nếu camera phụ thấy tay |
+| Cúi nhìn xuống đùi | Nhìn xuống dưới bàn/đùi lâu | 5 giây; 12 giây nếu camera phụ thấy đủ hai tay |
 | Bật nhạc thật to | Tiếng ồn lớn, bài thi tự tạm dừng | 1,5 giây |
 | Người khác nói trong khi bạn ngậm miệng | Có giọng nói nhưng thí sinh không mấp máy miệng | 2 giây |
 | Chuyển sang tab khác | Rời tab | ngay |
-| Tắt trang camera trên điện thoại | Mất camera | ngay |
+| Tắt trang camera trên điện thoại | Mất camera | ngay; sau 5 giây bài thi tự tạm dừng |
 
 Bấm vào cảnh báo để xem ảnh, đoạn video và âm thanh bằng chứng, rồi **Xác nhận gian lận** hoặc **Bác bỏ**. Nộp bài xong, điểm hiện ở cả hai phía.
+
+**Thử tạm dừng và tiếp tục:**
+- Giám thị bấm **Tạm dừng bài thi** (trong khung bằng chứng, hoặc trên ô của thí sinh ở màn hình giám sát). Thí sinh thấy thông báo, đề bị ẩn, đồng hồ dừng. Bấm **Tiếp tục bài thi** để thi tiếp.
+- Mất webcam, camera phụ (nếu ca thi bắt buộc) hoặc micro quá 5 giây thì bài thi tự tạm dừng. Thiết bị nối lại vẫn phải chờ giám thị bấm **Tiếp tục bài thi**, nên cần có giám thị trực suốt ca thi.
+- **Kết thúc bài thi** chỉ hiện khi bài đang tạm dừng, và **không hoàn tác được**. Điểm được chấm từ các câu đã lưu.
 
 ---
 
@@ -302,13 +306,13 @@ Lệnh trên máy chủ chạy trong `/srv/thi/app`.
 |---|---|
 | Tắt máy khi dùng xong | AWS Console → EC2 → Instance state → **Stop**. **Không chọn Terminate**: máy và ổ đĩa có thể bị xoá |
 | Bật lại | **Start**, chờ 1–2 phút. Hệ thống tự chạy, địa chỉ giữ nguyên |
-| Cập nhật máy chủ sau khi sửa code | `git push` ở máy bạn, rồi chạy `./deploy/deploy.sh` trên máy chủ. Tránh làm giữa giờ thi |
+| Cập nhật máy chủ sau khi sửa code | `git push` ở máy bạn, rồi chạy `bash deploy/deploy.sh` trên máy chủ. Tránh làm giữa giờ thi |
 | Cập nhật giao diện | Chỉ cần `git push`, Vercel tự build |
 | Đổi `VITE_API_BASE` | Sửa trên Vercel, rồi **Deployments → ⋯ → Redeploy** |
 | Xem log | `docker compose -f docker-compose.prod.yml logs -f --tail 100 backend` |
 | Trạng thái, CPU, RAM | `docker compose -f docker-compose.prod.yml ps` và `docker stats` |
-| Sao lưu CSDL | `sudo ./deploy/backup.sh` → file nằm ở `/srv/thi/backups`, giữ 7 bản |
-| Tự sao lưu mỗi đêm | `sudo crontab -e`, thêm `30 2 * * * /srv/thi/app/deploy/backup.sh` |
+| Sao lưu CSDL | `sudo bash deploy/backup.sh` → file nằm ở `/srv/thi/backups`, giữ 7 bản |
+| Tự sao lưu mỗi đêm | `sudo crontab -e`, thêm `30 2 * * * bash /srv/thi/app/deploy/backup.sh` |
 
 Dữ liệu (tài khoản, bài thi, bằng chứng) nằm ở `/srv/thi/data`, không mất khi cập nhật hay khởi động lại. Bằng chứng tự xoá sau 30 ngày.
 
@@ -370,7 +374,7 @@ với đúng số người sẽ thi.
 | Thí sinh không thấy ca thi | Giám thị chưa bấm **Lưu danh sách** |
 | Trình duyệt không hỏi quyền camera | Trang phải mở bằng `https://`. Bấm biểu tượng ổ khoá trên thanh địa chỉ để cấp lại quyền camera, micro |
 | iPhone tắt màn hình là mất camera | Cài đặt → Màn hình → Tự động khoá → **Không bao giờ**, và cắm sạc |
-| Không thấy cảnh báo "Tay dưới gầm bàn" | Camera phụ phải thấy tay trên bàn trước đó; chỉnh lại góc điện thoại |
+| Bài thi bị tạm dừng liên tục vì mất camera hoặc micro | Mạng nhà thí sinh yếu. Tăng thời gian chờ trong `.env`, ví dụ `PROCTOR_DEVICE_LOST_PAUSE_S=10`, rồi chạy `docker compose -f docker-compose.prod.yml up -d` |
 | Cảnh báo tới chậm dần | Quá nhiều thí sinh cùng lúc, chia nhỏ ca thi (mục 9) |
 | Wi-Fi không phân giải được `sslip.io` | Đổi DNS sang `8.8.8.8`, hoặc dùng tên miền riêng: trỏ bản ghi A về `IP`, đổi `API_DOMAIN` và `PROCTOR_API_PUBLIC_URL` trong `.env`, đổi `VITE_API_BASE` trên Vercel |
 | Launch instance báo vượt vCPU limit | Xin tăng hạn mức (mục 2.4) |
@@ -413,7 +417,7 @@ Mở địa chỉ `trycloudflare.com` trên mọi thiết bị, không mở `loc
 ## 13. Trước buổi bảo vệ
 
 - [ ] Hôm trước: Start máy, chạy lại toàn bộ [mục 6](#6-chạy-thử-một-ca-thi-và-kiểm-tra-cảnh-báo) bằng đúng điện thoại và laptop sẽ dùng.
-- [ ] `sudo ./deploy/backup.sh`.
+- [ ] `sudo bash deploy/backup.sh`.
 - [ ] Thử cả phương án dự phòng ở mục 11.
 - [ ] Sạc điện thoại, tắt tự động khoá màn hình.
 - [ ] Xong việc: **Stop** máy AWS.
