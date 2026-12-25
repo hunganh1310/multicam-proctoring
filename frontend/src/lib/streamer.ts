@@ -53,9 +53,10 @@ export interface StreamerStats {
   closeCode?: number
 }
 
-/** Lỗi khi lấy URL WS mà không nên thử lại (vd đã nộp bài). */
+/** Lỗi khi lấy URL WS mà không nên thử lại; `closeCode` nếu tương đương một mã đóng WS (vd 4409: đã kết thúc). */
 export class FatalStreamError extends Error {
   fatal = true
+  constructor(message: string, public closeCode?: number) { super(message) }
 }
 
 export interface StreamerOptions {
@@ -78,6 +79,7 @@ export class CameraStreamer {
   private startTimer?: number
   private retryTimer?: number
   private video: HTMLVideoElement
+  private track?: MediaStreamTrack
   private canvas = document.createElement('canvas')
   private seq = 0
   private offset = 0
@@ -104,6 +106,7 @@ export class CameraStreamer {
   }
 
   constructor(stream: MediaStream, private o: StreamerOptions) {
+    this.track = stream.getVideoTracks()[0]
     if (o.video) {
       this.video = o.video
     } else {
@@ -142,6 +145,7 @@ export class CameraStreamer {
     } catch (e: any) {
       if (this.closed || gen !== this.gen) return
       this.stats.lastError = e?.message ?? String(e)
+      if (e?.closeCode) this.stats.closeCode = e.closeCode
       this.emitStats()
       if (!e?.fatal) this.reconnectLater()
       return
@@ -200,9 +204,9 @@ export class CameraStreamer {
       this.stats.connected = false
       this.clearTimers()
       if (ev.code === 4409 || ev.code === 4400) {
-        // 4409: lượt thi đã nộp; 4400: camera không hợp lệ → dừng hẳn, không thử lại
+        // 4409: lượt thi đã kết thúc (nộp bài hoặc giám thị dừng hẳn); 4400: camera không hợp lệ → dừng hẳn, không thử lại
         this.stats.closeCode = ev.code
-        this.stats.lastError = ev.code === 4409 ? 'Lượt thi đã nộp bài – ngừng gửi camera.' : 'Camera không hợp lệ cho lượt thi này.'
+        this.stats.lastError = ev.code === 4409 ? 'Bài thi đã kết thúc – ngừng gửi camera.' : 'Camera không hợp lệ cho lượt thi này.'
         this.closed = true
         this.emitStats()
         return
@@ -229,7 +233,7 @@ export class CameraStreamer {
         this.authFails = 0
       }
       // Server từ chối trước khi bắt tay (trình duyệt chỉ thấy mã 1006) hoặc mất mạng: báo lỗi, vẫn thử lại.
-      if (!opened && this.retry >= 2) this.stats.lastError = 'Không kết nối được máy chủ camera (mất mạng, hoặc mã đã hết hạn/đã nộp bài). Đang thử lại…'
+      if (!opened && this.retry >= 2) this.stats.lastError = 'Không kết nối được máy chủ camera (mất mạng, hoặc mã đã hết hạn). Đang thử lại…'
       this.emitStats()
       this.reconnectLater()
     }
@@ -320,6 +324,8 @@ export class CameraStreamer {
       this.adapt(now, buffered)
       return
     }
+    // Camera bị rút: thẻ <video> vẫn giữ khung cuối, gửi lặp lại thì server không biết là đã mất hình
+    if (this.track?.readyState === 'ended') return
     const v = this.video
     if (!v.videoWidth || !v.videoHeight) return
     this.capture(ws)

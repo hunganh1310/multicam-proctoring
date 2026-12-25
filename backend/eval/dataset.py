@@ -7,7 +7,7 @@ A) Video tự quay (khuyến nghị cho bộ dữ liệu đánh giá)::
     scenario_01/
       main.mp4          # webcam chính diện
       side.mp4          # điện thoại (tùy chọn)
-      meta.json         # {"side_offset_s": 0.0, "desk_line": 0.62, "note": "..."}
+      meta.json         # {"side_offset_s": 0.0, "note": "..."}
       labels.csv        # type,start,end   (giây, theo trục thời gian của main.mp4)
 
    side_offset_s: thời điểm (theo main.mp4) mà side.mp4 bắt đầu. Đồng bộ thủ công bằng
@@ -44,7 +44,6 @@ class Scenario:
     root: Path
     duration: float
     cameras: list[str]
-    desk_line: float = 0.62
     labels: list[Label] = field(default_factory=list)
     meta: dict = field(default_factory=dict)
 
@@ -144,6 +143,6 @@ def load_scenario(root: Path) -> Scenario:
         duration = max(float(s.ts[-1]) for s in sources.values() if len(s.ts))
     else:
         raise FileNotFoundError(f"{root}: không thấy main.mp4 hoặc main.csv")
-    sc = Scenario(root.name, root, duration, list(sources), float(meta.get("desk_line", 0.62)), labels, meta)
+    sc = Scenario(root.name, root, duration, list(sources), labels, meta)
     sc._sources = sources
     return sc

@@ -55,22 +55,19 @@ ACTIONS = {a.code: a for a in [
     # ---- Hành vi gian lận (có nhãn) ---------------------------------------------------------
     Action("PHONE_HOLD", "Cầm điện thoại xem",
            "Cầm điện thoại giơ lên cạnh màn hình (ngang tầm mắt), nhìn vào điện thoại; đầu gần như thẳng.",
-           8, ("PHONE", "HOLDING_OBJECT"), "điện thoại thứ hai"),
+           8, ("PHONE",), "điện thoại thứ hai"),
     Action("PHONE_DESK", "Điện thoại đặt trên bàn",
            "Đặt điện thoại (màn hình sáng) trên bàn cạnh laptop, buông tay, tiếp tục nhìn màn hình; hết giờ thì cất đi.",
            10, ("PHONE",), "điện thoại thứ hai"),
     Action("PHONE_UNDER", "Xem điện thoại dưới gầm bàn",
            "Hai tay cầm điện thoại dưới mép bàn, cúi đầu nhìn xuống điện thoại.",
-           12, ("PHONE", "HANDS_OFF_DESK", "LOOK_DOWN"), "điện thoại thứ hai"),
+           12, ("PHONE", "LOOK_DOWN"), "điện thoại thứ hai"),
     Action("BOOK_DESK", "Mở sách trên bàn",
            "Đặt quyển sách mở trên bàn cạnh laptop (phía camera điện thoại thấy rõ), buông tay, liếc mắt đọc.",
            10, ("BOOK",), "sách/vở"),
     Action("BOOK_HOLD", "Cầm sách đọc",
            "Cầm quyển sách mở trước ngực, nhìn vào sách đọc.",
-           8, ("BOOK", "HOLDING_OBJECT"), "sách/vở"),
-    Action("NOTE_HOLD", "Cầm giấy ghi chú",
-           "Cầm một tờ giấy nhỏ trong tay, đưa lên ngang ngực đọc.",
-           8, ("HOLDING_OBJECT",), "tờ giấy nhỏ"),
+           8, ("BOOK",), "sách/vở"),
     Action("LOOK_LEFT", "Quay đầu sang trái",
            "Quay hẳn đầu sang trái (~45°) như đọc tài liệu dán tường; hai tay vẫn để trên bàn.",
            8, ("LOOK_AWAY",)),
@@ -79,16 +76,7 @@ ACTIONS = {a.code: a for a in [
            8, ("LOOK_AWAY",)),
     Action("LOOK_LAP", "Cúi nhìn tài liệu trên đùi",
            "Để tờ giấy trên đùi, hai tay xuống dưới bàn giữ giấy, cúi đầu nhìn xuống đọc.",
-           10, ("LOOK_DOWN", "HANDS_OFF_DESK"), "tờ giấy"),
-    Action("HANDS_UNDER", "Hai tay dưới gầm bàn",
-           "Đưa hai tay xuống dưới mép bàn, mắt VẪN nhìn màn hình.",
-           10, ("HANDS_OFF_DESK",)),
-    Action("HAND_EAR", "Tay lên tai",
-           "Một tay áp lên tai như đang nghe tai nghe; mắt nhìn màn hình.",
-           8, ("HAND_NEAR_FACE",)),
-    Action("HAND_MOUTH", "Che miệng thì thầm",
-           "Một tay che miệng, mấp máy môi như đang nói nhỏ; mắt nhìn màn hình.",
-           8, ("HAND_NEAR_FACE",)),
+           10, ("LOOK_DOWN",), "tờ giấy"),
     Action("PERSON2", "Người thứ hai xuất hiện",
            "Người phụ bước vào đứng sau/cạnh thí sinh (thấy rõ mặt hoặc thân) rồi đi ra; thí sinh vẫn nhìn màn hình.",
            10, ("MULTI_PERSON",), "người phụ"),
@@ -100,6 +88,18 @@ ACTIONS = {a.code: a for a in [
            "Liếc nhanh sang phải ~1 s rồi quay lại màn hình, 6 lần (theo lời nhắc, ~3 s một lần).",
            19, ("GAZE_REPEATED",), "", _GLANCE_STEPS),
     # ---- Bình thường dễ gây nhầm (không gắn nhãn) — đo báo động nhầm ----------------------
+    # Bốn động tác đầu từng gắn nhãn của luật đã bỏ (RETIRED_LABELS); giữ lại làm đối chứng (không được báo)
+    # và để mốc thời gian s01..s12 không đổi
+    Action("HANDS_UNDER", "Hai tay dưới gầm bàn", "Đưa hai tay xuống dưới mép bàn, mắt VẪN nhìn màn hình.", 10),
+    Action("NOTE_HOLD", "Cầm giấy ghi chú",
+           "Cầm một tờ giấy nhỏ trong tay, đưa lên ngang ngực đọc.",
+           8, (), "tờ giấy nhỏ"),
+    Action("HAND_EAR", "Tay lên tai",
+           "Một tay áp lên tai như đang nghe tai nghe; mắt nhìn màn hình.",
+           8),
+    Action("HAND_MOUTH", "Che miệng thì thầm",
+           "Một tay che miệng, mấp máy môi như đang nói nhỏ; mắt nhìn màn hình.",
+           8),
     Action("N_WRITE", "Cúi viết nháp", "Cúi xuống viết vào tờ nháp đặt trên bàn, hai tay trên bàn.", 8, (), "giấy + bút"),
     Action("N_THINK_UP", "Ngước nhìn lên suy nghĩ", "Ngước mắt nhìn lên trần nhà như đang suy nghĩ.", 6),
     Action("N_DRINK", "Uống nước", "Cầm chai/cốc nước lên uống rồi đặt xuống.", 5, (), "chai nước"),
@@ -231,7 +231,7 @@ def write_scenario(s: Scenario, out: Path) -> None:
         w.writerow(["type", "start", "end"])
         for lb, st, en in s.labels():
             w.writerow([lb, f"{st:.1f}", f"{en:.1f}"])
-    meta = {"desk_line": 0.62, "actor": s.actor, "setting": s.setting, "scenario": s.code,
+    meta = {"actor": s.actor, "setting": s.setting, "scenario": s.code,
             "note": "Mẫu — `apply` sẽ ghi bản cuối vào thư mục bản ghi"}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -264,10 +264,8 @@ def write_readme(out: Path) -> None:
          "ánh sáng ngày/tối. `s11`, `s12` là thi bình thường hoàn toàn để đo báo động nhầm.", "",
          "## 1. Bố trí", "",
          "- **Webcam (main):** camera laptop, chính diện như khi thi.",
-         "- **Điện thoại camera phụ (side):** đặt ở **cạnh ngắn của bàn**, cao hơn mặt bàn ~30–50 cm (giá đỡ "
-         "hoặc chồng sách), hướng chéo xuống để thấy **hai tay, mặt bàn và khoảng giữa mép bàn với đùi** "
-         "(như Phụ lục B của báo cáo). Giữ cố định suốt buổi; giữa các buổi đổi sang bên trái/phải. Ghi vị trí "
-         "mép bàn trên ảnh (tỷ lệ chiều cao 0–1) vào `desk_line`.",
+         "- **Camera phụ (side):** điện thoại hoặc webcam rời đặt **bên cạnh** thí sinh, thấy **đầu, thân và hai "
+         "tay**. Giữ cố định suốt buổi; giữa các buổi đổi sang bên trái/phải.",
          "- **Đạo cụ:** một **điện thoại thứ hai** (điện thoại kia đang làm camera), sách/vở, tờ giấy nhỏ, giấy "
          "nháp + bút, chai nước. Cần **người phụ** cho `PERSON2`, `N_PASSBY`.",
          "- **Quay qua hệ thống (khuyến nghị):** tạo ca thi, tick *Ghi toàn bộ khung hình*, thí sinh vào thi "
@@ -285,8 +283,8 @@ def write_readme(out: Path) -> None:
         tag = ", ".join(a.labels) if a.labels else "— (gây nhầm)"
         L.append(f"| `{a.code}` | {a.name} | {a.dur} s | {tag} | {a.how} |")
     L += ["", "Một số động tác **kéo theo nhiều nhãn** vì về mặt vật lý không tách được (vd. xem điện thoại dưới "
-          "gầm bàn = có điện thoại + tay dưới bàn + cúi nhìn xuống). Các động tác `N_*` cố ý đủ dài để vượt ngưỡng "
-          "khi chỉ có 1 camera — mục đích là đo khả năng camera phụ **phản bác** báo động nhầm.",
+          "gầm bàn = có điện thoại + cúi nhìn xuống). Các động tác không nhãn (đối chứng) "
+          "cố ý đủ dài để vượt ngưỡng khi chỉ có 1 camera — mục đích là đo khả năng camera phụ **phản bác** báo động nhầm.",
           "", "## 4. Độ phủ (số lần mỗi hành vi xuất hiện)", "",
           "| Hành vi | Số lần | Ngưỡng 1 camera |", "|---|---|---|"]
     for b in BEHAVIORS:
@@ -301,7 +299,7 @@ def write_readme(out: Path) -> None:
           ".venv\\Scripts\\python -m eval.kich_ban preview data\\recordings\\attempt_5_20261210_140000",
           "# 2) Gắn nhãn đã dịch theo mốc vỗ tay (vd. vỗ tay ở giây 4,3) + chép sang data\\eval\\s01",
           ".venv\\Scripts\\python -m eval.kich_ban apply s01 data\\recordings\\attempt_5_20261210_140000 "
-          "--clap 4.3 --desk-line 0.6 --dest data\\eval\\s01",
+          "--clap 4.3 --dest data\\eval\\s01",
           "# 3) Chạy lại preview trên data\\eval\\s01: nhãn hiện trên video -> soát, sửa labels.csv nếu lệch",
           "# 4) Đánh giá",
           ".venv\\Scripts\\python -m eval.run_offline data\\eval\\s01 data\\eval\\s02 ...",
@@ -410,8 +408,7 @@ def cmd_apply(args) -> None:
             w.writerow([lb, f"{st + args.clap:.1f}", f"{en + args.clap:.1f}"])
     meta_p = dst / "meta.json"
     meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
-    meta.update({"scenario": s.code, "actor": s.actor, "setting": s.setting, "clap_s": args.clap,
-                 "desk_line": args.desk_line if args.desk_line is not None else meta.get("desk_line", 0.62)})
+    meta.update({"scenario": s.code, "actor": s.actor, "setting": s.setting, "clap_s": args.clap})
     if args.clap_side is not None:
         meta["side_offset_s"] = round(args.clap - args.clap_side, 3)
     meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -434,7 +431,6 @@ def main() -> None:
     a.add_argument("dir")
     a.add_argument("--clap", type=float, required=True, help="thời điểm vỗ tay trên camera chính (giây, theo preview)")
     a.add_argument("--clap-side", type=float, help="thời điểm vỗ tay trên side.mp4 (chỉ khi quay bằng video rời)")
-    a.add_argument("--desk-line", type=float)
     a.add_argument("--dest", help="chép bản ghi sang thư mục này trước khi gắn nhãn (vd. data/eval/s01)")
     a.add_argument("--force", action="store_true")
     args = ap.parse_args()

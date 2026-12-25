@@ -16,10 +16,14 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import Answer, Attempt, AttemptStatus, Exam, ExamCandidate, User
 from ..audio.monitor import DEFAULT_SPEECH_DB, AudioProfile, clamp_profile
-from ..schemas import AnswerIn, AudioProfileIn, BrowserEventIn, DeskLineIn, QuestionPublic
+from ..schemas import AnswerIn, AudioProfileIn, BrowserEventIn, QuestionPublic
+from ..streaming.devices import DeviceWatch
+from ..streaming.pause import PauseState
+from ..streaming.processor import AttemptProcessor
 from ..streaming.service import service
-from ..utils import as_utc, public_base_url, remaining_seconds
-from .common import read_image
+from ..utils import public_base_url, remaining_seconds
+from .common import finish_attempt, read_image
+from .ws import WS_SUBMITTED
 
 router = APIRouter(prefix="/api", tags=["candidate"])
 
@@ -45,9 +49,32 @@ def _check_not_paused(a: Attempt) -> None:
         raise HTTPException(409, "PAUSED")
 
 
+def _check_not_terminated(a: Attempt) -> None:
+    if a.terminated:
+        raise HTTPException(409, "TERMINATED")
+
+
+def _check_not_ended(a: Attempt) -> None:
+    _check_not_terminated(a)
+    if a.status == AttemptStatus.submitted:
+        raise HTTPException(409, "Bạn đã nộp bài")
+
+
+def _open_processor(db: Session, a: Attempt) -> AttemptProcessor:
+    """Bộ xử lý của lượt thi; báo lỗi 409 nếu lượt thi vừa kết thúc sau khi `a` được nạp."""
+    p = service.get_processor(a)
+    if p is None:
+        db.refresh(a)
+        _check_not_ended(a)
+        raise HTTPException(404, "Không tìm thấy lượt thi")
+    return p
+
+
 def _attempt_info(a: Attempt) -> dict:
     p = service.find_processor(a.id)
     prof = AudioProfile.from_json(a.audio_profile)
+    pause = p.pause if p else PauseState.from_attempt(a)
+    devices = p.devices if p else DeviceWatch(a.exam.require_side_camera, 0, 0, 0)  # chưa có tín hiệu nào
     return {
         "attempt_id": a.id,
         "exam_id": a.exam_id,
@@ -57,7 +84,8 @@ def _attempt_info(a: Attempt) -> dict:
         "status": a.status.value,
         "verified": a.verified,
         "verify_score": a.verify_score,
-        "desk_line": a.desk_line,
+        "terminated": a.terminated,
+        "terminate_reason": a.terminate_reason,
         "phone_url": f"{public_base_url()}/phone/{a.id}?t={a.phone_token}",
         "consent_at": a.consent_at,
         "capture_hz": get_settings().effective_capture_hz,
@@ -65,10 +93,8 @@ def _attempt_info(a: Attempt) -> dict:
         "cameras": p.connected if p else {"main": False, "side": False},
         "side_source": p.side_source if p else None,
         "remaining_s": _remaining(a),
-        "paused": a.paused_at is not None,
-        "pause_reason": (p.monitor.pause_reason if p and p.monitor.paused else ("LOUD_NOISE" if a.paused_at else None)),
-        "pause_count": a.pause_count or 0,
-        "pause_manual": bool(p.monitor.manual) if p and p.monitor.paused else (a.paused_at is not None and (a.pause_count or 0) >= 4),
+        **pause.info(),
+        "devices": devices.signals(time.time()),
         "audio_profile": {**prof.to_dict(), "calibrated": bool(a.audio_profile)},
     }
 
@@ -82,7 +108,8 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
         out.append({
             "exam_id": e.id, "title": e.title, "description": e.description, "duration_min": e.duration_min,
             "n_questions": len(e.questions), "attempt_id": a.id if a else None,
-            "status": a.status.value if a else "not_started", "score": a.score if a and a.status == AttemptStatus.submitted else None,
+            "status": a.status.value if a else "not_started", "score": a.score if a and a.status == AttemptStatus.submitted and not a.terminated else None,
+            "terminated": bool(a and a.terminated), "terminate_reason": a.terminate_reason if a else None,
         })
     return out
 
@@ -104,9 +131,8 @@ def open_attempt(exam_id: int, request: Request, db: Session = Depends(get_db),
         db.add(a)
         db.commit()
         db.refresh(a)
-    if a.status == AttemptStatus.submitted:
-        raise HTTPException(409, "Bạn đã nộp bài")
-    service.get_processor(a)
+    _check_not_ended(a)
+    _open_processor(db, a)
     return _attempt_info(a)
 
 
@@ -155,36 +181,25 @@ async def verify_face(attempt_id: int, request: Request, file: UploadFile = File
             "message": "Xác thực thành công" if a.verified else "Khuôn mặt không khớp với ảnh đăng ký"}
 
 
-@router.put("/attempts/{attempt_id}/desk-line")
-def set_desk_line(attempt_id: int, request: Request, body: DeskLineIn, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
-    a = _own_attempt(db, attempt_id, user, request)
-    a.desk_line = body.desk_line
-    db.commit()
-    p = service.find_processor(a.id)
-    if p:
-        p.desk_line = body.desk_line
-    return {"desk_line": a.desk_line}
-
-
 @router.post("/attempts/{attempt_id}/start")
 def start_attempt(attempt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
     a = _own_attempt(db, attempt_id, user, request)
-    if a.status == AttemptStatus.submitted:
-        raise HTTPException(409, "Bạn đã nộp bài")
-    p = service.get_processor(a)
-    if a.status != AttemptStatus.in_progress:
-        if a.consent_at is None:
-            raise HTTPException(400, "CONSENT_REQUIRED")
-        if not a.verified:
-            raise HTTPException(400, "Chưa xác thực khuôn mặt")
-        if not p.connected["main"]:
-            raise HTTPException(400, "Chưa kết nối webcam")
-        if a.exam.require_side_camera and not p.connected["side"]:
-            raise HTTPException(400, "Chưa kết nối camera phụ")
-        a.status = AttemptStatus.in_progress
-        a.started_at = datetime.now(timezone.utc)
-        db.commit()
-    p.active = True
+    _check_not_ended(a)
+    with service.finish_lock:  # giám thị dừng bài thi đúng lúc này không được bị ghi đè thành in_progress
+        p = _open_processor(db, a)
+        if a.status != AttemptStatus.in_progress:
+            if a.consent_at is None:
+                raise HTTPException(400, "CONSENT_REQUIRED")
+            if not a.verified:
+                raise HTTPException(400, "Chưa xác thực khuôn mặt")
+            if not p.connected["main"]:
+                raise HTTPException(400, "Chưa kết nối webcam")
+            if a.exam.require_side_camera and not p.connected["side"]:
+                raise HTTPException(400, "Chưa kết nối camera phụ")
+            a.status = AttemptStatus.in_progress
+            a.started_at = datetime.now(timezone.utc)
+            db.commit()
+        p.active = True
     service.emit(a.id, a.exam_id, {"type": "attempt", "attempt_id": a.id, "status": a.status.value})
     return _attempt_info(a)
 
@@ -192,6 +207,7 @@ def start_attempt(attempt_id: int, request: Request, db: Session = Depends(get_d
 @router.get("/attempts/{attempt_id}/paper")
 def get_paper(attempt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
     a = _own_attempt(db, attempt_id, user, request)
+    _check_not_terminated(a)
     if a.status != AttemptStatus.in_progress:
         raise HTTPException(400, "Bài thi chưa bắt đầu hoặc đã kết thúc")
     _check_not_paused(a)
@@ -209,6 +225,7 @@ def get_paper(attempt_id: int, request: Request, db: Session = Depends(get_db), 
 @router.put("/attempts/{attempt_id}/answers")
 def save_answer(attempt_id: int, request: Request, body: AnswerIn, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
     a = _own_attempt(db, attempt_id, user, request)
+    _check_not_terminated(a)
     if a.status != AttemptStatus.in_progress:
         raise HTTPException(400, "Không thể lưu đáp án")
     _check_not_paused(a)
@@ -227,23 +244,14 @@ def save_answer(attempt_id: int, request: Request, body: AnswerIn, db: Session =
 @router.post("/attempts/{attempt_id}/submit")
 def submit(attempt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
     a = _own_attempt(db, attempt_id, user, request)
-    if a.status == AttemptStatus.submitted:
+    result = None if a.status == AttemptStatus.submitted else finish_attempt(db, a)
+    if a.terminated:  # bị đình chỉ: báo lý do, không cho thí sinh biết điểm
+        return {"submitted": True, "terminated": True, "terminate_reason": a.terminate_reason, "score": None}
+    if result is None:
         return {"submitted": True, "score": a.score}
-    qs = a.exam.questions
-    answers = {x.question_id: x.choice for x in a.answers}
-    correct = sum(1 for q in qs if answers.get(q.id) == q.correct_index)
-    now = datetime.now(timezone.utc)
-    service.end_attempt(a.id)  # dừng luồng xử lý trước để không còn ghi trạng thái tạm dừng
-    db.refresh(a)  # nạp lại từ CSDL -> chỉ gán trường mới (điểm, trạng thái) SAU dòng này
-    a.score = round(10.0 * correct / len(qs), 2) if qs else 0.0
-    if a.paused_at is not None:  # nộp khi đang dừng -> chốt tổng thời gian dừng
-        a.paused_total_s = (a.paused_total_s or 0.0) + max(0.0, (now - as_utc(a.paused_at)).total_seconds())
-        a.paused_at = None
-    a.status = AttemptStatus.submitted
-    a.submitted_at = now
-    db.commit()
-    service.emit(a.id, a.exam_id, {"type": "attempt", "attempt_id": a.id, "status": "submitted", "score": a.score})
-    return {"submitted": True, "score": a.score, "correct": correct, "total": len(qs)}
+    service.close_side(a.id, WS_SUBMITTED)
+    correct, total = result
+    return {"submitted": True, "score": a.score, "correct": correct, "total": total}
 
 
 @router.post("/attempts/{attempt_id}/browser-event")
@@ -273,8 +281,7 @@ def set_audio_profile(attempt_id: int, request: Request, body: AudioProfileIn, d
     `speech_db` (mức giọng đọc nhỏ) không bắt buộc — thiếu thì dùng mức mặc định. Server kẹp về khoảng
     hợp lý rồi lưu; trả về ngưỡng sẽ áp dụng."""
     a = _own_attempt(db, attempt_id, user, request)
-    if a.status == AttemptStatus.submitted:
-        raise HTTPException(409, "Bạn đã nộp bài")
+    _check_not_ended(a)
     speech = body.speech_db if body.speech_db is not None else DEFAULT_SPEECH_DB
     prof, clamped = clamp_profile(body.noise_db, speech)
     a.audio_profile = {"noise_db": prof.noise_db, "speech_db": prof.speech_db,
@@ -292,8 +299,7 @@ def set_audio_profile(attempt_id: int, request: Request, body: AudioProfileIn, d
 def ws_ticket(attempt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_candidate)):
     """Vé dùng một lần (60 s) để mở WS camera chính hoặc camera phụ USB `?ticket=` — đã qua kiểm tra SEB."""
     a = _own_attempt(db, attempt_id, user, request)
-    if a.status == AttemptStatus.submitted:
-        raise HTTPException(409, "Bạn đã nộp bài")
+    _check_not_ended(a)
     s = get_settings()
     return {"ticket": seb.tickets.issue(a.id, user.id, s.ws_ticket_ttl_s), "expires_in": s.ws_ticket_ttl_s}
 
@@ -309,15 +315,4 @@ def _phone_attempt(db: Session, attempt_id: int, t: str) -> Attempt:
 @router.get("/phone/{attempt_id}/info")
 def phone_info(attempt_id: int, t: str, db: Session = Depends(get_db)):
     a = _phone_attempt(db, attempt_id, t)
-    return {"attempt_id": a.id, "desk_line": a.desk_line, "status": a.status.value}
-
-
-@router.put("/phone/{attempt_id}/desk-line")
-def phone_desk_line(attempt_id: int, t: str, body: DeskLineIn, db: Session = Depends(get_db)):
-    a = _phone_attempt(db, attempt_id, t)
-    a.desk_line = body.desk_line
-    db.commit()
-    p = service.find_processor(a.id)
-    if p:
-        p.desk_line = body.desk_line
-    return {"desk_line": a.desk_line}
+    return {"attempt_id": a.id, "status": a.status.value}

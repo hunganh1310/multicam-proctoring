@@ -92,7 +92,8 @@ export class MicCapture {
     track.onunmute = () => { this.trackMuted = false; this.updateMuted() }
     track.onended = () => {
       this.state.active = false
-      this.state.error = 'Micro đã bị ngắt (rút thiết bị hoặc bị ứng dụng khác chiếm). Hãy kiểm tra micro rồi tải lại trang.'
+      this.state.error = 'Micro đã bị ngắt (rút thiết bị hoặc bị ứng dụng khác chiếm). Hãy kiểm tra micro rồi bấm "Thử mở lại micro".'
+      this.setSink(null) // đồ thị âm thanh vẫn chạy và chỉ ra im lặng: ngừng gửi để server biết là mất micro
       this.emitState()
     }
     const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext
@@ -169,7 +170,9 @@ export class MicCapture {
 
   private onSamples(y: Float32Array) {
     if (this.closed || !y.length) return
-    this.packer.push(y, this.sink)
+    // Micro bị tắt tiếng ở hệ điều hành/trình duyệt: ngừng gửi để server coi là mất micro. Không xét tín hiệu
+    // bằng 0 (state.muted), vì bộ lọc ồn của một số máy cho ra đúng 0 khi phòng yên tĩnh.
+    this.packer.push(y, this.trackMuted ? null : this.sink)
     if (this.packer.sent !== this.state.sent || this.packer.dropped !== this.state.dropped) {
       this.state.sent = this.packer.sent
       this.state.dropped = this.packer.dropped
@@ -209,8 +212,8 @@ export class MicCapture {
 
 export function micErrorMessage(e: any): string {
   const name = e?.name ?? ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Quyền dùng micro bị từ chối. Cho phép micro cho trang này (hoặc trong cấu hình Safe Exam Browser) rồi tải lại trang.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Không tìm thấy micro. Hãy cắm/bật micro rồi tải lại trang.'
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Quyền dùng micro bị từ chối. Cho phép micro cho trang này (hoặc trong cấu hình Safe Exam Browser) rồi thử lại.'
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Không tìm thấy micro. Hãy cắm/bật micro rồi thử lại.'
   if (name === 'NotReadableError') return 'Micro đang bị ứng dụng khác sử dụng hoặc lỗi phần cứng. Đóng ứng dụng đó rồi thử lại.'
   return 'Không mở được micro: ' + (e?.message ?? String(e))
 }

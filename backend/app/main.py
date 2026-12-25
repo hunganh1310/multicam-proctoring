@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
     # thí sinh demo chỉ do `python -m app.seed` tạo (bị chặn ở production).
     ensure_default_users()
     service.start(asyncio.get_running_loop())
+    service.restore_active()
     retention = asyncio.create_task(retention_loop(settings))
     log.info("APP_ENV=%s, SEB_ENFORCE=%s, CORS=%s", settings.app_env, settings.seb_enforce, settings.cors_origin_list)
     yield

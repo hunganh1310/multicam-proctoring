@@ -1,5 +1,10 @@
-from app.cv.types import CameraObservation
+import numpy as np
+import pytest
+
+from app.cv.analyzer import derive_features
+from app.cv.types import CameraObservation, Hand, HeadPose, ObjDet
 from app.risk.engine import RiskEngine, level_of
+from app.risk.rules import RULES_BY_TYPE, Context, ev_look_away, ev_look_down, label_of
 from app.streaming.sync import MAIN, SIDE
 
 
@@ -84,12 +89,11 @@ def test_look_away_requires_baseline_and_main():
     turned = {**PRESENT, "yaw": 45.0, "pitch": 0.0}
     run(e, [(turned, None)] * 25)
     assert [a.type for a in e.alerts] == ["LOOK_AWAY"]
-    # nhìn xuống nhưng camera phụ thấy tay trên bàn -> chỉ báo sau ngưỡng contested (9 s)
+    # nhìn xuống nhưng camera phụ thấy rõ hai tay -> chỉ báo sau ngưỡng contested (9 s)
     e2 = RiskEngine()
     e2.set_baseline(0.0, 0.0)
     down = {**PRESENT, "yaw": 0.0, "pitch": -35.0}
-    calm = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "holding_object": False}
-    run(e2, [(down, calm)] * 30)
+    run(e2, [(down, SIDE_CALM)] * 30)
     assert not e2.alerts
 
 
@@ -97,8 +101,10 @@ def test_look_away_requires_baseline_and_main():
 # LOOK_DOWN: hướng nhìn tổng hợp (đầu + mắt) chúc xuống so với tư thế chuẩn
 # ----------------------------------------------------------------------
 DOWN = {**PRESENT, "yaw": 0.0, "pitch": -15.0, "yaw_eff": 0.0, "pitch_eff": -35.0}  # đầu cúi vừa + mắt nhìn xuống
-SIDE_BELOW = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": True, "holding_object": False}
-SIDE_CALM = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "holding_object": False}
+SIDE_HOLDING = {**PRESENT, "n_hands": 2, "holding_object": True}
+SIDE_CALM = {**PRESENT, "n_hands": 2, "holding_object": False}
+SIDE_ONE_HAND = {**PRESENT, "n_hands": 1, "holding_object": False}
+SIDE_NO_HANDS = {**PRESENT, "n_hands": 0, "holding_object": False}
 
 
 def _types(e):
@@ -113,7 +119,7 @@ def _engine():
 
 def test_look_down_multi_view_confirmed_fast():
     e = _engine()
-    run(e, [(DOWN, SIDE_BELOW)] * 12)  # 2.4 s
+    run(e, [(DOWN, SIDE_HOLDING)] * 12)  # 2.4 s
     assert _types(e) == ["LOOK_DOWN"]
     assert e.alerts[0].multi_view and e.alerts[0].tier == "multi"
 
@@ -127,8 +133,8 @@ def test_look_down_single_camera_needs_longer():
     assert e.alerts[0].tier == "single"
 
 
-def test_look_down_contested_by_hands_on_desk():
-    """Nhìn bàn phím/giấy nháp: hai tay trên bàn -> chỉ cảnh báo sau t_contested (12 s)."""
+def test_look_down_contested_by_two_visible_hands():
+    """Nhìn bàn phím/giấy nháp: camera phụ thấy rõ hai tay -> chỉ cảnh báo sau t_contested (12 s)."""
     e = _engine()
     t = run(e, [(DOWN, SIDE_CALM)] * 55)  # 11 s
     assert not e.alerts
@@ -137,10 +143,10 @@ def test_look_down_contested_by_hands_on_desk():
 
 
 def test_look_down_side_alone_is_not_enough():
-    """Camera chính bắt buộc: mặt nhìn thẳng thì camera phụ thấy tay dưới bàn không gây LOOK_DOWN."""
+    """Camera chính bắt buộc: mặt nhìn thẳng thì camera phụ thấy cầm vật không gây LOOK_DOWN."""
     e = _engine()
     straight = {**PRESENT, "yaw": 0.0, "pitch": 0.0, "yaw_eff": 0.0, "pitch_eff": 0.0}
-    run(e, [(straight, SIDE_BELOW)] * 40)
+    run(e, [(straight, SIDE_HOLDING)] * 40)
     assert "LOOK_DOWN" not in _types(e)
 
 
@@ -154,7 +160,7 @@ def test_eye_only_side_glance_triggers_look_away_not_look_down():
 def test_no_face_means_unknown():
     e = _engine()
     noface = {**PRESENT, "yaw": None, "pitch": None, "yaw_eff": None, "pitch_eff": None}
-    run(e, [(noface, SIDE_BELOW)] * 40)
+    run(e, [(noface, SIDE_HOLDING)] * 40)
     assert "LOOK_DOWN" not in _types(e) and "LOOK_AWAY" not in _types(e)
 
 
@@ -204,24 +210,81 @@ def test_gaze_repeated_face_lost_cancels_glance():
     assert "GAZE_REPEATED" not in _types(e)
 
 
-# ---------------------------------------------------------------- tay dưới gầm bàn
-SIDE_NO_HANDS = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": False, "hands_off_desk": True}
-SIDE_ON_DESK = {**PRESENT, "hands_on_desk": 2, "hands_below_desk": False, "hands_off_desk": False}
+# ----------------------------------------------------------------------
+# Camera phụ: chỉ dựa vào số tay thấy được, vật cầm và điện thoại (không cần mép bàn)
+# ----------------------------------------------------------------------
+def _side_ev(fn, side, main=DOWN):
+    return fn(obs(1.0, main, side), Context(base_yaw=0.0, base_pitch=0.0))[SIDE]
 
 
-def test_hands_off_desk_needs_camera_that_can_see_hands():
-    """Camera phụ chưa từng thấy tay (đặt sai góc) -> "không biết", không được báo."""
-    e = RiskEngine()
-    t = run(e, [(PRESENT, SIDE_NO_HANDS)] * 100)  # 20 s
+def test_side_evidence_for_look_rules_keeps_three_values():
+    side_phone = {**SIDE_CALM, "phone": 0.8}
+    #                 cầm vật        điện thoại   hai tay     một tay        không thấy tay
+    sides = (SIDE_HOLDING, side_phone, SIDE_CALM, SIDE_ONE_HAND, SIDE_NO_HANDS)
+    assert [_side_ev(ev_look_down, s) for s in sides] == [True, True, False, None, None]
+    assert [_side_ev(ev_look_away, s) for s in sides] == [True, True, False, False, None]
+
+
+def test_look_down_side_without_hands_is_unknown_not_contested():
+    """Camera phụ không thấy tay (góc đặt máy) -> như chỉ có một camera, báo sau t_single."""
+    e = _engine()
+    run(e, [(DOWN, SIDE_NO_HANDS)] * 28)  # 5.4 s
+    assert _types(e) == ["LOOK_DOWN"] and e.alerts[0].tier == "single"
+
+
+def test_hands_not_visible_never_alerts():
+    e = _engine()
+    run(e, [(STRAIGHT, SIDE_CALM)] * 10 + [(STRAIGHT, SIDE_NO_HANDS)] * 100)  # tay biến mất 20 s
     assert e.alerts == []
-    # đã thấy tay trên bàn rồi tay biến mất -> báo sau 5 s
-    t = run(e, [(PRESENT, SIDE_ON_DESK)] * 5, t=t)
-    run(e, [(PRESENT, SIDE_NO_HANDS)] * 30, t=t)
-    assert [a.type for a in e.alerts] == ["HANDS_OFF_DESK"]
 
 
-def test_hands_below_desk_line_alerts_without_prior_hands():
-    e = RiskEngine()
-    below = {**PRESENT, "hands_on_desk": 0, "hands_below_desk": True, "hands_off_desk": True}
-    run(e, [(PRESENT, below)] * 30)
-    assert "HANDS_OFF_DESK" in [a.type for a in e.alerts]
+@pytest.mark.parametrize("typ,label", [
+    ("HANDS_OFF_DESK", "Tay dưới gầm bàn/ngoài vùng bàn"),
+    ("HAND_NEAR_FACE", "Tay đưa lên tai/miệng"),
+    ("HOLDING_OBJECT", "Cầm vật thể trong tay"),
+])
+def test_retired_rules_keep_label_for_old_events(typ, label):
+    assert typ not in RULES_BY_TYPE
+    assert label_of(typ) == label
+
+
+# ----------------------------------------------------------------------
+# Từ kết quả thô (tay, vật thể) qua derive_features: chỉ PHONE/BOOK báo, không báo cử chỉ tay
+# ----------------------------------------------------------------------
+def _hand(x, y, size=80):
+    pts = np.array([[x + (i % 5) * size / 4, y + (i // 5) * size / 4] for i in range(21)], np.float32)
+    return Hand("Right", pts, 0.9)
+
+
+def _run_raw(hands, objects, ticks=50):
+    """Cả hai camera cùng thấy các kết quả thô này trong ticks/5 giây, thí sinh nhìn thẳng."""
+    e, feats = _engine(), None
+    for k in range(ticks):
+        ts, view = 1000.0 + k / 5, {}
+        for cam in (MAIN, SIDE):
+            o = CameraObservation(cam, ts, True, 640, 480, hands=hands,
+                                  objects=[ObjDet("person", 0.9, (150, 50, 500, 480)), *objects])
+            if cam == MAIN:
+                o.pose = HeadPose(0.0, 0.0, 0.0, mouth=(320, 180), ear_l=(260, 140), ear_r=(380, 140), face_width=120)
+            derive_features(o)
+            view[cam], feats = o, o.feats
+        e.update(ts, view)
+    return e, feats
+
+
+def test_hand_on_face_does_not_alert():
+    e, _ = _run_raw([_hand(290, 150)], [])  # tay che miệng 10 s
+    assert e.alerts == []
+
+
+def test_holding_uncertain_object_does_not_alert_but_is_side_evidence():
+    e, feats = _run_raw([_hand(290, 300)], [ObjDet("phone", 0.30, (300, 310, 350, 370))])  # dưới ngưỡng PHONE 0.40
+    assert feats["holding_object"] is True and feats["phone"] == 0
+    assert e.alerts == []
+
+
+@pytest.mark.parametrize("cls,typ", [("phone", "PHONE"), ("book", "BOOK")])
+def test_held_phone_or_book_still_alerts(cls, typ):
+    e, feats = _run_raw([_hand(290, 300)], [ObjDet(cls, 0.8, (300, 310, 350, 370))])
+    assert feats["holding_object"] is True
+    assert _types(e) == [typ] and e.alerts[0].multi_view

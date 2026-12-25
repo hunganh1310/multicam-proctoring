@@ -118,7 +118,8 @@ class Attempt(Base):
     phone_token: Mapped[str] = mapped_column(String(64), index=True)
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     verify_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Đường "mép bàn" trên camera phụ (tỷ lệ chiều cao 0..1)
+    # KHÔNG CÒN DÙNG (đã bỏ đường "mép bàn"). Giữ cột chỉ để tương thích: CSDL đang chạy có cột này
+    # NOT NULL và không có server default, bỏ khỏi model thì INSERT lượt thi mới sẽ lỗi.
     desk_line: Mapped[float] = mapped_column(Float, default=0.62)
     question_order: Mapped[list[int]] = mapped_column(JSON, default=list)
     # Thời điểm thí sinh đồng ý cho ghi hình/xử lý dữ liệu (bắt buộc trước khi bắt đầu)
@@ -127,13 +128,21 @@ class Attempt(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     risk_score: Mapped[float] = mapped_column(Float, default=0.0)
-    # Tạm dừng do ồn (giám sát âm thanh): đang dừng từ `paused_at`; tổng thời gian đã dừng (giây)
-    # được cộng vào hạn nộp; `pause_count` = số lần đã dừng (lần thứ 4 trở đi chờ giám thị).
+    # Tạm dừng (giám thị bấm, mất camera/micro, ồn — xem streaming/pause.py): đang dừng từ `paused_at`; tổng thời
+    # gian đã dừng (giây) được cộng vào hạn nộp; `pause_count` = số lần dừng vì mọi lý do, `noise_pause_count` =
+    # riêng số lần vì ồn (lần thứ 4 trở đi chờ giám thị); `pause_reason` = lý do chính của lần đang dừng.
     paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paused_total_s: Mapped[float] = mapped_column(Float, default=0.0)
     pause_count: Mapped[int] = mapped_column(Integer, default=0)
+    noise_pause_count: Mapped[int | None] = mapped_column(Integer, default=0)
+    pause_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Hồ sơ hiệu chỉnh âm thanh do client đo: {"noise_db", "speech_db", ...}
     audio_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Giám thị dừng (đình chỉ) bài thi: status vẫn là `submitted`, phân biệt bằng `terminated_at`.
+    # `terminated_by` = users.id nhưng không khai báo khoá ngoại (hai khoá tới users làm `user` mơ hồ).
+    terminated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terminated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    terminate_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     exam: Mapped[Exam] = relationship()
     user: Mapped[User] = relationship()
@@ -141,6 +150,10 @@ class Attempt(Base):
     events: Mapped[list[Event]] = relationship(
         cascade="all, delete-orphan", order_by="Event.start_ts"
     )
+
+    @property
+    def terminated(self) -> bool:
+        return self.terminated_at is not None
 
 
 class Answer(Base):

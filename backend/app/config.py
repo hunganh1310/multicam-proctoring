@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     sync_tolerance_ms: float | None = None
     stale_ms: float = 2000.0            # camera coi như mất kết nối nếu không có khung mới
 
+    # Webcam chính / camera phụ bắt buộc / micro mất tín hiệu liên tục quá mức này -> tự tạm dừng bài thi
+    device_lost_pause_s: float = 5.0
+
     # --- Pipeline ---
     pipeline_hz: float = 5.0            # tần suất vòng xử lý chính
     face_every: int = 1                 # chạy YuNet mỗi N vòng

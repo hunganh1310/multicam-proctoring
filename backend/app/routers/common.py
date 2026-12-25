@@ -1,13 +1,18 @@
 """Hàm dùng chung cho các router."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import cv2
 import numpy as np
 from fastapi import HTTPException, UploadFile
+from sqlalchemy.orm import Session
 
-from ..models import Attempt, Event, EventStatus
+from ..models import Answer, Attempt, AttemptStatus, Event, EventStatus
 from ..risk.rules import label_of
 from ..schemas import AttemptOut, EventOut
+from ..streaming.pause import PauseState
+from ..streaming.service import service
 
 
 async def read_image(file: UploadFile) -> np.ndarray:
@@ -28,6 +33,7 @@ def event_out(e: Event) -> EventOut:
 
 
 def attempt_out(a: Attempt, cls=AttemptOut, **extra):
+    pause = PauseState.from_attempt(a)
     return cls(
         id=a.id,
         exam_id=a.exam_id,
@@ -37,20 +43,56 @@ def attempt_out(a: Attempt, cls=AttemptOut, **extra):
         status=a.status.value,
         verified=a.verified,
         verify_score=a.verify_score,
-        desk_line=a.desk_line,
         consent_at=a.consent_at,
         started_at=a.started_at,
         submitted_at=a.submitted_at,
         score=a.score,
+        terminated=a.terminated,
+        terminate_reason=a.terminate_reason,
+        terminated_at=a.terminated_at,
         risk_score=a.risk_score,
-        paused=a.paused_at is not None,
-        pause_count=a.pause_count or 0,
-        paused_total_s=round(a.paused_total_s or 0.0, 1),
+        paused=pause.paused,
+        pause_reason=pause.reason,
+        pause_manual=pause.manual,
+        pause_count=pause.count,
+        paused_total_s=round(pause.total_s, 1),
         n_events=len(a.events),
         n_open_events=sum(1 for e in a.events if e.status == EventStatus.open),
         alert_level=alert_level(a),
         **extra,
     )
+
+
+def finish_attempt(db: Session, a: Attempt, *, terminated_by: int | None = None,
+                   terminate_reason: str | None = None) -> tuple[int, int] | None:
+    """Kết thúc lượt thi, dùng chung cho nộp bài và đình chỉ (`terminated_by` = id giám thị).
+
+    Trả về (số câu đúng, tổng số câu); None nếu lượt thi đã kết thúc từ trước."""
+    with service.finish_lock:
+        service.end_attempt(a.id)  # dừng luồng xử lý trước để không còn ghi trạng thái tạm dừng
+        db.refresh(a)  # nạp lại từ CSDL -> chỉ gán trường mới (điểm, trạng thái) SAU dòng này
+        if a.status == AttemptStatus.submitted:
+            return None
+        qs = a.exam.questions
+        answers = {qid: choice for qid, choice in
+                   db.query(Answer.question_id, Answer.choice).filter(Answer.attempt_id == a.id)}
+        correct = sum(1 for q in qs if answers.get(q.id) == q.correct_index)
+        now = datetime.now(timezone.utc)
+        a.score = round(10.0 * correct / len(qs), 2) if qs else 0.0
+        pause = PauseState.from_attempt(a)
+        if pause.clear(now.timestamp()):  # kết thúc khi đang dừng -> chốt tổng thời gian dừng
+            pause.save_to(a)
+        a.status = AttemptStatus.submitted
+        a.submitted_at = now
+        if terminated_by is not None:
+            a.terminated_at, a.terminated_by, a.terminate_reason = now, terminated_by, terminate_reason
+        db.commit()
+        service.end_attempt(a.id)  # camera kịp nối lại ngay trước commit có thể đã tạo bộ xử lý mới
+    msg = {"type": "attempt", "attempt_id": a.id, "status": "submitted", "score": a.score}
+    if a.terminated:
+        msg["terminated"] = True
+    service.emit(a.id, a.exam_id, msg)
+    return correct, len(qs)
 
 
 def alert_level(a: Attempt) -> str:

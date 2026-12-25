@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..cv.types import CameraObservation
-from ..streaming.sync import MAIN, SIDE
+from ..streaming.sync import MAIN
 from .rules import (
     INSTANT_LABELS,
     MULTI_VIEW_BONUS,
@@ -154,9 +154,6 @@ class RiskEngine:
         """Cập nhật với quan sát tại thời điểm ts; trả về các cảnh báo mới phát."""
         self.last_ts = ts
         self._update_baseline(obs)
-        s = obs.get(SIDE)
-        if s is not None and s.available and ((s.feats.get("hands_on_desk") or 0) > 0 or s.feats.get("hands_below_desk")):
-            self.ctx.side_hand_frames += 1
         fired: list[Alert] = []
         for rule in self.rules:
             ev = rule.evidence(obs, self.ctx)

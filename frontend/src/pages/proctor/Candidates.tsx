@@ -168,7 +168,7 @@ export default function Candidates() {
                               <>
                                 <button className="small ghost" disabled={busy} onClick={() => { setEdit({ id: c.id, full_name: c.full_name, password: '' }); setNote(undefined) }}>Sửa</button>
                                 <button className="small danger" disabled={busy || c.in_progress} onClick={() => remove(c)}
-                                  title={c.in_progress ? 'Thí sinh đang làm bài, chỉ xóa được sau khi nộp bài' : undefined}>Xóa</button>
+                                  title={c.in_progress ? 'Thí sinh đang làm bài: tạm dừng rồi kết thúc bài thi trước khi xóa' : undefined}>Xóa</button>
                               </>
                             )}
                           </div>

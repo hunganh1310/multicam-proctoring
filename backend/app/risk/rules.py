@@ -30,7 +30,7 @@ class Context:
     base_pitch: float | None = None
     yaw_thr: float = 30.0          # LOOK_AWAY: |Δyaw| vượt ngưỡng (trái/phải)
     pitch_up_thr: float = 20.0     # LOOK_AWAY: Δpitch > ngưỡng (nhìn lên)
-    pitch_down_thr: float = 25.0   # LOOK_DOWN: Δpitch < -ngưỡng (nhìn xuống dưới mép bàn/đùi)
+    pitch_down_thr: float = 25.0   # LOOK_DOWN: Δpitch < -ngưỡng (nhìn xuống dưới bàn/đùi)
     # Liếc mắt lặp lại (GAZE_REPEATED, xử lý trong engine.GlanceCounter)
     glance_yaw_thr: float = 18.0
     glance_down_thr: float = 18.0
@@ -39,10 +39,6 @@ class Context:
     glance_window_s: float = 30.0
     glance_count: int = 5          # số lần liếc trong cửa sổ để cảnh báo
     glance_escalate_s: float = 120.0  # cảnh báo lặp lại trong khoảng này -> severity medium
-    # HANDS_OFF_DESK: số khung camera phụ đã thấy tay (engine đếm). Chưa đủ thì "không thấy tay" chỉ có
-    # nghĩa là góc đặt máy không nhìn được tay -> không biết (None), không phải tay dưới gầm bàn.
-    side_hand_frames: int = 0
-    side_hand_min_frames: int = 3
 
 
 @dataclass
@@ -103,14 +99,16 @@ def gaze_delta(obs, ctx) -> tuple[float, float] | None:
     return yaw - ctx.base_yaw, pitch - (ctx.base_pitch or 0.0)
 
 
+def _side_n_hands(obs) -> int:
+    return _feat(obs, SIDE, "n_hands") or 0
+
+
 def _side_hands(obs) -> bool | None:
-    """Camera phụ: tay có dấu hiệu khả nghi (True), bình thường trên bàn (False), không rõ (None)."""
-    suspicious = bool(_feat(obs, SIDE, "hands_below_desk")) or bool(_feat(obs, SIDE, "holding_object")) or (
-        (_feat(obs, SIDE, "phone") or 0) > 0
-    )
-    if suspicious:
+    """Camera phụ: cầm vật/có điện thoại (True), thấy tay và không có gì khả nghi (False),
+    không thấy tay nào (None: có thể do góc đặt máy, không suy ra được gì)."""
+    if _feat(obs, SIDE, "holding_object") or (_feat(obs, SIDE, "phone") or 0) > 0:
         return True
-    return False if (_feat(obs, SIDE, "hands_on_desk") or 0) >= 1 else None
+    return False if _side_n_hands(obs) >= 1 else None
 
 
 def ev_look_away(obs, ctx) -> Evidence:
@@ -125,10 +123,10 @@ def ev_look_away(obs, ctx) -> Evidence:
 
 
 def ev_look_down(obs, ctx) -> Evidence:
-    """Nhìn xuống dưới (đùi/gầm bàn): đầu + mắt cùng chúc xuống so với tư thế chuẩn.
+    """Nhìn xuống dưới (bàn/đùi): đầu + mắt cùng chúc xuống so với tư thế chuẩn.
 
-    Camera phụ phân biệt với nhìn bàn phím/giấy nháp: hai tay trên bàn, không cầm vật,
-    không có điện thoại -> phản bác; tay dưới mép bàn / cầm vật / có điện thoại -> xác nhận.
+    Camera phụ phân biệt với nhìn bàn phím/giấy nháp: thấy rõ cả hai tay, không cầm vật,
+    không có điện thoại -> phản bác; cầm vật / có điện thoại -> xác nhận; thấy thiếu tay -> không biết.
     """
     ev: Evidence = {}
     if _avail(obs, MAIN):
@@ -138,7 +136,7 @@ def ev_look_down(obs, ctx) -> Evidence:
         hands = _side_hands(obs)
         if hands is True:
             ev[SIDE] = True
-        elif (_feat(obs, SIDE, "hands_on_desk") or 0) >= 2:
+        elif _side_n_hands(obs) >= 2:
             ev[SIDE] = False
         else:
             ev[SIDE] = None
@@ -153,40 +151,6 @@ def ev_book(obs, ctx) -> Evidence:
     return {c: (True if (_feat(obs, c, "book") or 0) > 0 else None) for c in obs if _avail(obs, c)}
 
 
-def ev_hand_near_face(obs, ctx) -> Evidence:
-    ev: Evidence = {}
-    if _avail(obs, MAIN):
-        if _feat(obs, MAIN, "hand_near_face"):
-            ev[MAIN] = True
-        else:
-            ev[MAIN] = False if _feat(obs, MAIN, "yaw") is not None else None
-    if _avail(obs, SIDE):
-        if _feat(obs, SIDE, "hand_near_face"):
-            ev[SIDE] = True
-        elif (_feat(obs, SIDE, "hands_on_desk") or 0) >= 2:
-            ev[SIDE] = False  # cả hai tay đang trên bàn -> không thể đưa lên tai/miệng
-        else:
-            ev[SIDE] = None
-    return ev
-
-
-def ev_hands_off_desk(obs, ctx) -> Evidence:
-    ev: Evidence = {}
-    if _avail(obs, SIDE):
-        off = _feat(obs, SIDE, "hands_off_desk")
-        if off and not _feat(obs, SIDE, "hands_below_desk") and ctx.side_hand_frames < ctx.side_hand_min_frames:
-            off = None
-        on = (_feat(obs, SIDE, "hands_on_desk") or 0) >= 1
-        ev[SIDE] = True if off else (False if on else None)
-    if _avail(obs, MAIN):
-        ev[MAIN] = _feat(obs, MAIN, "hands_off_desk")  # True hoặc None
-    return ev
-
-
-def ev_holding(obs, ctx) -> Evidence:
-    return {c: (True if _feat(obs, c, "holding_object") else None) for c in obs if _avail(obs, c)}
-
-
 RULES: list[Rule] = [
     Rule("ABSENT", "Thí sinh vắng mặt", "high", 5.0, 3.0, 15.0, ev_absent, gap=1.5),
     Rule("MULTI_PERSON", "Có người thứ hai", "high", 3.0, 1.5, None, ev_multi_person),
@@ -194,9 +158,6 @@ RULES: list[Rule] = [
     Rule("BOOK", "Phát hiện sách/tài liệu", "medium", 3.0, 1.5, None, ev_book, gap=1.5),
     Rule("LOOK_DOWN", "Nhìn xuống dưới bàn/đùi lâu", "medium", 5.0, 2.0, 12.0, ev_look_down, primary=MAIN),
     Rule("LOOK_AWAY", "Quay đầu/liếc mắt ra ngoài lâu", "medium", 4.0, 2.0, 9.0, ev_look_away, primary=MAIN),
-    Rule("HAND_NEAR_FACE", "Tay đưa lên tai/miệng", "medium", 4.0, 2.0, None, ev_hand_near_face),
-    Rule("HANDS_OFF_DESK", "Tay dưới gầm bàn/ngoài vùng bàn", "medium", 5.0, 2.5, 12.0, ev_hands_off_desk, gap=1.5),
-    Rule("HOLDING_OBJECT", "Cầm vật thể trong tay", "medium", 2.0, 1.0, None, ev_holding, gap=1.5),
 ]
 RULES_BY_TYPE = {r.type: r for r in RULES}
 
@@ -218,6 +179,13 @@ PATTERN_LABELS = {
     "GAZE_REPEATED": ("Liếc mắt ra ngoài lặp lại", "low"),  # lên "medium" nếu tái diễn
 }
 
+# Luật đã bỏ: không còn phát sự kiện mới, chỉ giữ nhãn để hiển thị sự kiện cũ trong CSDL
+RETIRED_LABELS = {
+    "HANDS_OFF_DESK": "Tay dưới gầm bàn/ngoài vùng bàn",
+    "HAND_NEAR_FACE": "Tay đưa lên tai/miệng",
+    "HOLDING_OBJECT": "Cầm vật thể trong tay",
+}
+
 SEVERITY_WEIGHT = {"high": 25.0, "medium": 12.0, "low": 5.0}
 MULTI_VIEW_BONUS = 1.3
 
@@ -227,4 +195,6 @@ def label_of(event_type: str) -> str:
         return RULES_BY_TYPE[event_type].label
     if event_type in PATTERN_LABELS:
         return PATTERN_LABELS[event_type][0]
+    if event_type in RETIRED_LABELS:
+        return RETIRED_LABELS[event_type]
     return INSTANT_LABELS.get(event_type, (event_type, "low"))[0]

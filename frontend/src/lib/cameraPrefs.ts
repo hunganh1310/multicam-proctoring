@@ -1,6 +1,9 @@
 // Lựa chọn camera của thí sinh cho từng lượt thi, lưu ở localStorage để tải lại trang (hoặc mở lại SEB)
 // vẫn mở đúng thiết bị: webcam chính không bị mở nhầm sang webcam USB đang làm camera phụ.
 
+/** Hướng dẫn đặt camera phụ, dùng chung cho điện thoại và webcam USB. */
+export const SIDE_PLACEMENT = 'Đặt ở bên cạnh bạn, thấy rõ đầu, thân và hai tay.'
+
 export type SideSource = 'phone' | 'usb'
 export interface CameraPrefs { mainId?: string; source?: SideSource; sideId?: string }
 

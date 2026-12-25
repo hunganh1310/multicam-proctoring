@@ -19,7 +19,7 @@ class HeadPose:
     yaw: float    # độ, dương = quay sang phải ảnh
     pitch: float  # độ, dương = ngẩng lên
     roll: float
-    # Một số điểm mốc (pixel) phục vụ luật cử chỉ tay
+    # Một số điểm mốc (pixel); face_width dùng để chọn mặt lớn nhất
     nose: tuple[float, float] = (0, 0)
     mouth: tuple[float, float] = (0, 0)
     ear_l: tuple[float, float] = (0, 0)
@@ -44,14 +44,6 @@ class Hand:
         x1, y1 = self.points.min(axis=0)
         x2, y2 = self.points.max(axis=0)
         return float(x1), float(y1), float(x2), float(y2)
-
-    @property
-    def wrist(self) -> tuple[float, float]:
-        return float(self.points[0, 0]), float(self.points[0, 1])
-
-    @property
-    def fingertips(self) -> np.ndarray:
-        return self.points[[4, 8, 12, 16, 20]]
 
 
 @dataclass

@@ -6,6 +6,7 @@ import json
 import logging
 import struct
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -17,6 +18,8 @@ from ..cv.analyzer import Analyzer, Schedule
 from ..db import SessionLocal
 from ..models import Attempt, AttemptStatus, Event, EventStatus
 from ..risk.engine import Alert, RiskEngine
+from ..utils import remaining_seconds
+from .pause import PauseState
 from .processor import AttemptProcessor
 from .sync import CAMERAS
 
@@ -24,6 +27,7 @@ log = logging.getLogger(__name__)
 
 # Gói ảnh xem trực tiếp gửi cho giám thị: attempt_id uint32 | camera uint8 | JPEG
 LIVE_HEADER = struct.Struct("<IB")
+CLOSE_SEND_TIMEOUT_S = 5.0   # chờ gửi thông điệp cuối cho thí sinh trước khi đóng kết nối
 
 
 @dataclass(eq=False)
@@ -46,6 +50,9 @@ class ProctorService:
         self.candidates: dict[int, set[WebSocket]] = {}
         self.side_conns: dict[int, WebSocket] = {}  # kết nối camera phụ đang dùng của mỗi lượt thi
         self._lock = threading.Lock()
+        # Bắt đầu làm bài / nộp bài / đình chỉ loại trừ lẫn nhau (lấy khoá này TRƯỚC `_lock`)
+        self.finish_lock = threading.Lock()
+        self._closing: set[asyncio.Task] = set()  # giữ tham chiếu để task đóng kết nối không bị thu gom
         self._live_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------------
@@ -67,40 +74,53 @@ class ProctorService:
             log.exception("Không nạp được mô hình CV – chạy scripts/download_models.py")
         finally:
             self.analyzer_ready.set()
-            for p in self.processors.values():
+            for p in list(self.processors.values()):
                 p.analyzer = self.analyzer
 
     def shutdown(self) -> None:
         for p in list(self.processors.values()):
             p.stop()
+        self.processors.clear()
+
+    def restore_active(self) -> None:
+        """Khi server khởi động: giám sát tiếp các lượt thi đang làm còn giờ, kể cả khi camera không nối lại
+        (không có bộ xử lý thì không ai tự tạm dừng bài thi)."""
+        with SessionLocal() as db:
+            for a in db.query(Attempt).filter(Attempt.status == AttemptStatus.in_progress):
+                if remaining_seconds(a.exam.duration_min * 60.0, a.started_at, datetime.now(timezone.utc),
+                                     a.paused_total_s or 0.0, a.paused_at) > 0:
+                    self.get_processor(a)
 
     # ------------------------------------------------------------------
-    def get_processor(self, attempt: Attempt) -> AttemptProcessor:
+    def get_processor(self, attempt: Attempt) -> AttemptProcessor | None:
+        """Bộ xử lý của lượt thi, tạo mới nếu chưa có. None nếu lượt thi đã kết thúc hoặc đã bị xoá."""
         with self._lock:
             p = self.processors.get(attempt.id)
             if p is None:
+                # Đọc lại từ CSDL: `attempt` có thể được nạp trước khi giám thị tạm dừng / dừng hẳn bài thi
+                with SessionLocal() as db:
+                    fresh = db.get(Attempt, attempt.id)
+                if fresh is None or fresh.status == AttemptStatus.submitted:
+                    return None
                 ref = np.frombuffer(attempt.user.face_embedding, dtype=np.float32) if attempt.user.face_embedding else None
-                pa = attempt.paused_at
-                if pa is not None and pa.tzinfo is None:
-                    pa = pa.replace(tzinfo=timezone.utc)
                 p = AttemptProcessor(
                     attempt.id,
                     self.s,
                     self.analyzer,
                     ref_embedding=ref,
-                    desk_line=attempt.desk_line,
                     record_raw=attempt.exam.record_raw,
                     emit=lambda msg, aid=attempt.id, eid=attempt.exam_id: self.emit(aid, eid, msg),
                     persist_alert=lambda a, snap, aid=attempt.id: self._persist_alert(aid, a, snap),
                     persist_update=self._persist_update,
                     audio_profile=attempt.audio_profile,
-                    pause_state=(pa.timestamp() if pa else None, attempt.paused_total_s or 0.0, attempt.pause_count or 0),
+                    pause=PauseState.from_attempt(fresh),
+                    require_side=attempt.exam.require_side_camera,
                     persist_pause=lambda st, aid=attempt.id: self._persist_pause(aid, st),
                     notify_candidate=lambda msg, aid=attempt.id: self.notify_candidate(aid, msg),
                 )
                 # Server vừa khởi động lại giữa giờ thi: lượt đang làm bài phải được giám sát tiếp ngay khi
                 # camera nối lại (trang thi không gọi /start lần nữa).
-                p.active = attempt.status == AttemptStatus.in_progress
+                p.active = fresh.status == AttemptStatus.in_progress
                 p.start()
                 self.processors[attempt.id] = p
             return p
@@ -114,6 +134,37 @@ class ProctorService:
         if p:
             p.active = False
             p.stop()
+
+    def proctor_pause(self, attempt_id: int) -> bool:
+        """Giám thị tạm dừng bài thi. False nếu đang dừng thủ công sẵn. Nơi gọi giữ `finish_lock`."""
+        return self._proctor_change(attempt_id, pausing=True)
+
+    def proctor_resume(self, attempt_id: int) -> bool:
+        """Giám thị cho tiếp tục. False nếu không đang dừng. Nơi gọi giữ `finish_lock`."""
+        return self._proctor_change(attempt_id, pausing=False)
+
+    def _proctor_change(self, attempt_id: int, pausing: bool) -> bool:
+        with self._lock:  # giữ khoá: không cho tạo bộ xử lý mới từ trạng thái dừng sắp cũ
+            p = self.processors.get(attempt_id)
+            if p is None:
+                return self._change_pause_in_db(attempt_id, pausing)
+        return p.proctor_pause() if pausing else p.proctor_resume()
+
+    def _change_pause_in_db(self, attempt_id: int, pausing: bool) -> bool:
+        """Không có bộ xử lý đang chạy: cập nhật CSDL trực tiếp rồi báo hai phía."""
+        now = time.time()
+        with SessionLocal() as db:
+            a = db.get(Attempt, attempt_id)
+            st = PauseState.from_attempt(a)
+            if not (st.proctor_pause(now) if pausing else st.clear(now)):
+                return False
+            st.save_to(a)
+            db.commit()
+            exam_id = a.exam_id
+        msg = st.message("" if pausing else "proctor")
+        self.notify_candidate(attempt_id, msg)
+        self.emit(attempt_id, exam_id, {**msg, "attempt_id": attempt_id, "paused_total_s": round(st.total_s, 1)})
+        return True
 
     # ------------------------------------------------------------------
     def _persist_alert(self, attempt_id: int, a: Alert, snap: str | None) -> int | None:
@@ -156,16 +207,13 @@ class ProctorService:
             db.commit()
 
     @staticmethod
-    def _persist_pause(attempt_id: int, st: dict) -> None:
+    def _persist_pause(attempt_id: int, st: PauseState) -> None:
         """Lưu trạng thái tạm dừng (gọi từ luồng xử lý — Session riêng)."""
         with SessionLocal() as db:
             att = db.get(Attempt, attempt_id)
             if not att or att.status != AttemptStatus.in_progress:
                 return
-            pa = st.get("paused_at")
-            att.paused_at = datetime.fromtimestamp(pa, timezone.utc) if pa else None
-            att.paused_total_s = float(st.get("paused_total_s") or 0.0)
-            att.pause_count = int(st.get("pause_count") or 0)
+            st.save_to(att)
             db.commit()
 
     @staticmethod
@@ -196,6 +244,51 @@ class ProctorService:
         if self.loop is None:
             return
         self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._send_candidate(attempt_id, msg)))
+
+    def close_cameras(self, attempt_id: int, msg: dict, code: int) -> None:
+        """Gửi `msg` cho WS camera chính rồi đóng cả hai camera bằng `code` (gọi được từ luồng bất kỳ).
+
+        Chạy nền trên event loop: kết nối nửa mở không làm treo request của giám thị."""
+        if self.loop is None:
+            return
+
+        def run() -> None:
+            text = json.dumps(msg, default=str)
+            conns = [(ws, text) for ws in self.candidates.pop(attempt_id, ())]
+            side = self.side_conns.pop(attempt_id, None)
+            if side is not None:
+                conns.append((side, None))
+            for ws, t in conns:
+                task = asyncio.ensure_future(self._send_and_close(ws, t, code))
+                self._closing.add(task)
+                task.add_done_callback(self._closing.discard)
+        self.loop.call_soon_threadsafe(run)
+
+    def close_side(self, attempt_id: int, code: int) -> None:
+        """Đóng camera phụ khi thí sinh tự nộp bài: điện thoại chỉ biết bài đã kết thúc qua mã đóng, nếu không
+        sẽ quay và gửi hình mãi. Camera chính do chính trang thi tắt."""
+        if self.loop is None:
+            return
+
+        def run() -> None:
+            side = self.side_conns.pop(attempt_id, None)
+            if side is not None:
+                task = asyncio.ensure_future(self._send_and_close(side, None, code))
+                self._closing.add(task)
+                task.add_done_callback(self._closing.discard)
+        self.loop.call_soon_threadsafe(run)
+
+    @staticmethod
+    async def _send_and_close(ws: WebSocket, text: str | None, code: int) -> None:
+        try:
+            if text is not None:
+                await asyncio.wait_for(ws.send_text(text), CLOSE_SEND_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - kết nối đã chết hoặc nghẽn: vẫn phải đóng
+            log.debug("Không gửi được thông điệp trước khi đóng camera", exc_info=True)
+        try:
+            await ws.close(code=code)
+        except Exception:  # noqa: BLE001 - kết nối đã đóng
+            pass
 
     async def _send_candidate(self, attempt_id: int, msg: dict) -> None:
         text = json.dumps(msg, default=str)
