@@ -112,8 +112,16 @@ Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1*
 ## Đợt 6 — Quản lý thí sinh (người dùng yêu cầu 25/12/2026)
 
 - [x] Trang `/proctor/candidates` + `PUT`/`DELETE /api/candidates/{id}`: xem, tìm, thêm, sửa họ tên, đặt lại mật khẩu, tải ảnh, xoá (kèm bài làm, bằng chứng, ảnh khuôn mặt; chặn khi đang làm bài). JWT kèm username để token của tài khoản đã xoá không dùng được cho tài khoản mới trùng id (mọi người phải đăng nhập lại sau khi cập nhật). Kiểm chứng: 93 test pass, `npm run build`, chạy server thật với mô hình CV + Edge headless.
-- [ ] Lượt thi bị bỏ dở vẫn ở `in_progress` sau khi hết giờ (server không tự nộp), nên không xoá được thí sinh đó. Chờ người dùng quyết định.
+- [x] Lượt thi bị bỏ dở kẹt ở `in_progress`: mất thiết bị thì tự tạm dừng, giám thị bấm **Kết thúc bài thi** là xong (Đợt 7).
 - [ ] CI (GitHub Actions chạy pytest + build frontend). Chờ người dùng quyết định.
+
+## Đợt 7 — Bỏ mép bàn, tạm dừng/tiếp tục bài thi (người dùng yêu cầu 25/12/2026)
+
+- [x] Bỏ mép bàn và 3 cảnh báo HANDS_OFF_DESK, HAND_NEAR_FACE, HOLDING_OBJECT (sự kiện cũ vẫn hiện đúng tên). Camera phụ chỉ cần đặt bên cạnh, thấy đầu, thân, hai tay. Ngưỡng các luật khác giữ nguyên. Cột `attempts.desk_line` giữ trong model vì CSDL cũ NOT NULL.
+- [x] Giám thị tạm dừng / tiếp tục bất kỳ thí sinh nào (khung bằng chứng, khung trực tiếp, ô Monitor), không cần lý do hay xác nhận. "Kết thúc bài thi" chỉ hiện khi đang tạm dừng.
+- [x] Mất webcam, camera phụ bắt buộc hoặc micro > 5 s (`PROCTOR_DEVICE_LOST_PAUSE_S`) → tự tạm dừng, chỉ giám thị cho tiếp tục. Thí sinh thấy lý do và cách khắc phục mỗi lần dừng.
+- [ ] Người dùng: thử rút dây webcam USB thật, iPhone (Safari), SEB thật.
+- [ ] Báo cáo: bỏ mép bàn và 3 luật ở Chương 5, sửa cách đặt camera ở Phụ lục B, thêm tạm dừng/tiếp tục. Chờ đồng bộ Overleaf như Đợt 5.
 
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).

@@ -1,20 +1,22 @@
-import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, uploadBlob } from '../../lib/api'
-import { listCameras, loadCameraPrefs, saveCameraPrefs, SideSource, streamDeviceId } from '../../lib/cameraPrefs'
+import { listCameras, loadCameraPrefs, saveCameraPrefs, SIDE_PLACEMENT, SideSource, streamDeviceId } from '../../lib/cameraPrefs'
 import { candidateSession } from '../../lib/candidateSession'
 import { snapshot, StreamerStats } from '../../lib/streamer'
+import PhoneQr from '../../components/PhoneQr'
 import UsbSideCamera from '../../components/UsbSideCamera'
 import { VideoView } from '../../components/VideoView'
 import Consent from './Consent'
+import Terminated from './Terminated'
 import AudioCheck, { AudioProfileInfo, useMic } from './AudioCheck'
 
 interface Info {
   attempt_id: number; exam_title: string; duration_min: number; require_side_camera: boolean; status: string
-  verified: boolean; verify_score: number | null; desk_line: number; phone_url: string; cameras: { main: boolean; side: boolean }
+  verified: boolean; verify_score: number | null; phone_url: string; cameras: { main: boolean; side: boolean }
   consent_at: string | null; capture_hz?: number; seb_enforce?: boolean
   audio_profile?: AudioProfileInfo
+  paused?: boolean; terminated?: boolean; terminate_reason?: string | null
 }
 
 export default function PreCheck() {
@@ -27,7 +29,6 @@ export default function PreCheck() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [deviceId, setDeviceId] = useState<string>()
   const [source, setSource] = useState<SideSource>(() => loadCameraPrefs(attemptId).source ?? 'phone')
-  const [qr, setQr] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const [stats, setStats] = useState<StreamerStats>()
@@ -64,12 +65,10 @@ export default function PreCheck() {
     return () => { cancelled = true; off() }
   }, [attemptId, deviceId, consented])
 
+  // Đang làm bài mà vào lại: sang phòng thi khi đủ camera, hoặc ngay khi bài đang tạm dừng (lớp phủ ở đó hướng dẫn nối lại thiết bị)
   useEffect(() => {
-    if (info?.phone_url) QRCode.toDataURL(info.phone_url, { width: 220, margin: 1 }).then(setQr)
-  }, [info?.phone_url])
-
-  useEffect(() => {
-    if (qs.get('resume') && info?.status === 'in_progress' && info.cameras.main && (!info.require_side_camera || info.cameras.side)) {
+    if (info?.status !== 'in_progress') return
+    if (info.paused || (qs.get('resume') && info.cameras.main && (!info.require_side_camera || info.cameras.side))) {
       nav(`/candidate/attempt/${attemptId}/exam`)
     }
   }, [info, qs, nav, attemptId])
@@ -121,11 +120,13 @@ export default function PreCheck() {
         candidateSession.stop()
         setStream(undefined)
         setInfo((i) => (i ? { ...i, consent_at: null } : i))
-      } else if (e.code !== 'SEB_REQUIRED') setErr(e.message)
+      } else if (e.code === 'TERMINATED') void refresh()
+      else if (e.code !== 'SEB_REQUIRED') setErr(e.message)
     } finally { setBusy(false) }
   }
 
   if (!info) return <p className="muted">{err || 'Đang tải…'}</p>
+  if (info.terminated) return <Terminated reason={info.terminate_reason} />
   if (!consented) {
     return (
       <Consent attemptId={attemptId} examTitle={info.exam_title} requireSide={info.require_side_camera}
@@ -175,16 +176,11 @@ export default function PreCheck() {
             <label className="option"><input type="radio" name="side-source" checked={source === 'phone'} onChange={() => changeSource('phone')} /> Điện thoại (quét QR)</label>
             <label className="option"><input type="radio" name="side-source" checked={source === 'usb'} onChange={() => changeSource('usb')} /> Webcam USB cắm vào máy tính</label>
           </div>
-          {source === 'usb' ? <UsbSideCamera attemptId={attemptId} mainId={streamDeviceId(stream)} deskLine={info.desk_line} /> : (<>
-          <p className="muted">Mở camera điện thoại, quét mã QR (điện thoại cần kết nối Internet: Wi-Fi hoặc 4G). Đặt điện thoại ở bên hông/phía sau, thấy được mặt bàn, hai tay và màn hình; cắm sạc và giữ trang camera luôn mở trên màn hình.</p>
-          <div className="row">
-            {qr && <img src={qr} alt="QR" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} />}
-            <div>
-              <p>Trạng thái: {info?.cameras.side ? <span className="badge ok">Đã kết nối</span> : <span className="badge">Chưa kết nối</span>}</p>
-              <p className="muted" style={{ wordBreak: 'break-all' }}>{info?.phone_url}</p>
-              {isIpHost(info?.phone_url) && <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn "Nâng cao → Tiếp tục".</p>}
-            </div>
-          </div>
+          {source === 'usb' ? <UsbSideCamera attemptId={attemptId} mainId={streamDeviceId(stream)} /> : (<>
+          <p className="muted">Mở camera điện thoại, quét mã QR (điện thoại cần kết nối Internet: Wi-Fi hoặc 4G). {SIDE_PLACEMENT} Cắm sạc, không tắt màn hình và giữ trang camera luôn mở.</p>
+          <PhoneQr url={info.phone_url}>
+            <p>Trạng thái: {info.cameras.side ? <span className="badge ok">Đã kết nối</span> : <span className="badge">Chưa kết nối</span>}</p>
+          </PhoneQr>
           </>)}
         </div>
       </div>
@@ -198,10 +194,4 @@ export default function PreCheck() {
       </div>
     </div>
   )
-}
-
-/** Link điện thoại trỏ thẳng tới IP (demo LAN, chứng chỉ tự ký) */
-function isIpHost(url?: string) {
-  if (!url) return false
-  try { return /^\d{1,3}(\.\d{1,3}){3}$/.test(new URL(url).hostname) } catch { return false }
 }

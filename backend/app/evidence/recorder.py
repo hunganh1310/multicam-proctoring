@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 COLORS = {"face": (80, 220, 80), "person": (255, 180, 0), "phone": (0, 0, 255), "book": (0, 140, 255), "hand": (255, 0, 255)}
 
 
-def annotate(img: np.ndarray, obs: CameraObservation | None, title: str = "", desk_line: float | None = None) -> np.ndarray:
+def annotate(img: np.ndarray, obs: CameraObservation | None, title: str = "") -> np.ndarray:
     out = img.copy()
     h, w = out.shape[:2]
     if obs is not None and obs.available:
@@ -42,9 +42,6 @@ def annotate(img: np.ndarray, obs: CameraObservation | None, title: str = "", de
             line = gaze_text(obs.feats)
             if line:
                 cv2.putText(out, line, (8, h - 28), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-    if desk_line is not None:
-        y = int(desk_line * h)
-        cv2.line(out, (0, y), (w, y), (0, 255, 255), 1)
     if title:
         cv2.rectangle(out, (0, 0), (w, 22), (0, 0, 0), -1)
         cv2.putText(out, title, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
@@ -92,7 +89,7 @@ class EvidenceRecorder:
     def rel(self, p: Path) -> str:
         return p.relative_to(self.root).as_posix()
 
-    def snapshot(self, name: str, frames: dict[str, Frame | None], obs: dict[str, CameraObservation], desk_line: float,
+    def snapshot(self, name: str, frames: dict[str, Frame | None], obs: dict[str, CameraObservation],
                  note: str = "") -> str:
         """Ảnh ghép 2 camera có chú thích. `note` (vd mức âm thanh) in ở dải trên cùng."""
         imgs = []
@@ -101,7 +98,7 @@ class EvidenceRecorder:
             if f is None:
                 imgs.append(None)
                 continue
-            imgs.append(annotate(f.image, obs.get(cam), cam, desk_line if cam == "side" else None))
+            imgs.append(annotate(f.image, obs.get(cam), cam))
         img = compose(imgs)
         if note:
             hh = 22

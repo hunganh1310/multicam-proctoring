@@ -13,7 +13,7 @@ Webcam (trình duyệt PC)  ─┐  WS /ws/cam/{attempt}/main   (JPEG + header 2
   Analyzer.analyze(cam, frame, prev) → CameraObservation (faces, pose, hands, objects, feats)
      YuNet+SFace (face.py) · FaceLandmarker→yaw/pitch/roll · HandLandmarker (landmarks.py) · YOLO11n (objects.py)
      derive_features() → feats: person_present, face_present, n_people, phone, book, yaw, pitch,
-                         hand_near_face, holding_object, hands_on_desk, hands_below_desk, hands_off_desk,
+                         n_hands, holding_object,
                          gaze_x, gaze_y, gaze_down, eyes_closed, yaw_eff, pitch_eff (đầu + mắt), mouth_open, mouth_moving
                           ▼
   RiskEngine.update(ts, {main: obs, side: obs})
@@ -29,12 +29,12 @@ Webcam (trình duyệt PC)  ─┐  WS /ws/cam/{attempt}/main   (JPEG + header 2
 |---|---|
 | `backend/app/config.py` | Settings, biến môi trường tiền tố `PROCTOR_` |
 | `backend/app/models.py` | User, Exam, Question, ExamCandidate, Attempt, Answer, Event |
-| `backend/app/routers/` | `auth`, `proctor` (CRUD ca thi/câu hỏi/thí sinh, duyệt sự kiện), `candidate` (vào thi, xác thực mặt, làm bài, phone token), `system` (time, file bằng chứng), `ws` |
-| `backend/app/streaming/` | `frames` (gói tin, RingBuffer), `sync` (đồng bộ, ước lượng offset), `processor` (vòng xử lý mỗi lượt thi), `service` (singleton, nạp mô hình, broadcast, live preview) |
+| `backend/app/routers/` | `auth`, `proctor` (CRUD ca thi/câu hỏi/thí sinh, duyệt sự kiện, dừng bài thi), `common` (`finish_attempt`: kết thúc lượt thi, dùng chung cho nộp bài và đình chỉ), `candidate` (vào thi, xác thực mặt, làm bài, phone token), `system` (time, file bằng chứng), `ws` |
+| `backend/app/streaming/` | `frames` (gói tin, RingBuffer), `sync` (đồng bộ, ước lượng offset), `processor` (vòng xử lý mỗi lượt thi), `pause` (`PauseState`: nguồn sự thật duy nhất về tạm dừng), `devices` (`DeviceWatch`: mất camera/micro > 5 s), `service` (singleton, nạp mô hình, broadcast, live preview, khôi phục giám sát khi khởi động lại) |
 | `backend/app/cv/` | `analyzer` (lịch chạy + đặc trưng), `face`, `landmarks`, `objects`, `types` |
 | `backend/app/risk/` | `rules` (bảng luật + hàm evidence), `engine` (máy trạng thái thời gian, điểm rủi ro) |
 | `backend/app/evidence/recorder.py` | ảnh chú thích, clip mp4 + WAV, ghi khung thô cho dataset |
-| `backend/app/audio/` | `codec` (μ-law), `buffer` (gói AUD1, ring 12 s, WAV), `analysis` (dBFS + webrtcvad), `monitor` (LOUD_NOISE/LOUD_SPEECH/OTHER_VOICE/MIC_LOST, tạm dừng), `synth` (tín hiệu thử) |
+| `backend/app/audio/` | `codec` (μ-law), `buffer` (gói AUD1, ring 12 s, WAV), `analysis` (dBFS + webrtcvad), `monitor` (LOUD_NOISE/LOUD_SPEECH/OTHER_VOICE/MIC_LOST; chỉ đề nghị dừng/tiếp tục, `processor` đổi trạng thái), `synth` (tín hiệu thử) |
 | `backend/eval/` | `dataset` (đọc kịch bản), `run_offline` (trích quan sát 1 lần → chạy engine main vs main+side), `evaluate` (P/R/F1, FA/phút, bảng LaTeX) |
 | `backend/scripts/` | `download_models`, `gen_cert`, `simulate_client`, `train_yolo` |
 | `frontend/src/lib/` | `api` (REST + `EVENT_LABELS`), `streamer` (CameraStreamer, đồng bộ đồng hồ), `candidateSession`, `proctorSocket` |

@@ -1,3 +1,4 @@
+from app.risk.rules import RETIRED_LABELS
 from eval.evaluate import aggregate, match, prf
 
 
@@ -31,6 +32,18 @@ def test_aggregate_two_modes():
     agg = aggregate(res)
     assert agg["main"]["total"]["fp"] == 1 and agg["main+side"]["total"]["fp"] == 0
     assert abs(agg["main"]["total"]["fa_per_min"] - 0.5) < 1e-9
+
+
+def test_retired_rule_labels_are_ignored():
+    """labels.csv cũ còn nhãn của luật đã bỏ: không tính là bỏ sót, cũng không tính báo động nhầm."""
+    res = [{
+        "duration": 60.0,
+        "labels": [{"type": t, "start": 10, "end": 20} for t in RETIRED_LABELS] + [{"type": "PHONE", "start": 30, "end": 35}],
+        "events": {"main": [{"type": "PHONE", "alert_ts": 31}] + [{"type": t, "alert_ts": 50} for t in RETIRED_LABELS]},
+    }]
+    assert set(RETIRED_LABELS) == {"HANDS_OFF_DESK", "HAND_NEAR_FACE", "HOLDING_OBJECT"}
+    t = aggregate(res)["main"]["total"]
+    assert (t["tp"], t["fp"], t["fn"]) == (1, 0, 0)
 
 
 def test_new_behaviors_are_scored():

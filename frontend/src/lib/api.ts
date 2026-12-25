@@ -77,11 +77,21 @@ const sebListeners = new Set<SebListener>()
 export function onSebRequired(l: SebListener) { sebListeners.add(l); return () => { sebListeners.delete(l) } }
 
 // ---------------------------------------------------------------- REST
+/** Mã lỗi của server (409) → câu tiếng Việt; `ApiError.code` vẫn giữ mã gốc. */
+const CODE_MESSAGES: Record<string, string> = {
+  PAUSED: 'Bài thi đang tạm dừng.',
+  TERMINATED: 'Bài thi đã bị giám thị dừng.',
+  NOT_IN_PROGRESS: 'Thí sinh không còn đang làm bài.',
+  ALREADY_PAUSED: 'Bài thi đã được tạm dừng từ trước.',
+  NOT_PAUSED: 'Bài thi không còn tạm dừng.',
+  ALREADY_ENDED: 'Bài thi đã kết thúc từ trước.',
+}
+
 export class ApiError extends Error {
   /** `detail` dạng chuỗi của FastAPI (vd `SEB_REQUIRED`, `CONSENT_REQUIRED`). */
   code: string
   constructor(public status: number, message: string, public retryAfter?: number) {
-    super(message)
+    super(CODE_MESSAGES[message] ?? message)
     this.code = message
   }
 }
@@ -139,9 +149,6 @@ export const EVENT_LABELS: Record<string, string> = {
   LOOK_AWAY: 'Quay đầu/liếc mắt ra ngoài lâu',
   LOOK_DOWN: 'Nhìn xuống dưới bàn/đùi lâu',
   GAZE_REPEATED: 'Liếc mắt ra ngoài lặp lại',
-  HAND_NEAR_FACE: 'Tay lên tai/miệng',
-  HANDS_OFF_DESK: 'Tay dưới gầm bàn',
-  HOLDING_OBJECT: 'Cầm vật thể',
   IDENTITY_MISMATCH: 'Sai danh tính',
   TAB_SWITCH: 'Rời tab',
   FULLSCREEN_EXIT: 'Thoát toàn màn hình',
@@ -150,7 +157,18 @@ export const EVENT_LABELS: Record<string, string> = {
   LOUD_SPEECH: 'Nói to (nhắc chỉ đọc nhỏ)',
   OTHER_VOICE: 'Có giọng nói nhưng thí sinh không mấp máy miệng',
   MIC_LOST: 'Mất tín hiệu micro',
+  // Luật đã bỏ: hệ thống không phát nữa, giữ nhãn để hiện các sự kiện cũ còn trong CSDL
+  HAND_NEAR_FACE: 'Tay lên tai/miệng',
+  HANDS_OFF_DESK: 'Tay dưới gầm bàn',
+  HOLDING_OBJECT: 'Cầm vật thể',
 }
+
+const ATTEMPT_STATUS: Record<string, string> = {
+  not_started: 'Chưa thi', pending: 'Chưa thi', checking: 'Đang kiểm tra', in_progress: 'Đang làm bài', submitted: 'Đã nộp',
+}
+/** Trạng thái lượt thi; bị giám thị dừng hẳn thì server cũng để `submitted` nên phải xét `terminated` trước. */
+export const attemptStatus = (a: { status: string; terminated?: boolean }) =>
+  a.terminated ? 'Đã bị dừng thi' : ATTEMPT_STATUS[a.status] ?? a.status
 
 /** Tên hiển thị của camera trong danh sách camera của sự kiện. */
 export const CAMERA_LABELS: Record<string, string> = { main: 'webcam', side: 'camera phụ', mic: 'micro' }

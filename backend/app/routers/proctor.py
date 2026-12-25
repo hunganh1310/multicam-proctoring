@@ -7,7 +7,7 @@ import json
 import logging
 import shutil
 import time
-from datetime import datetime, timezone
+from collections.abc import Callable
 
 import cv2
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
@@ -33,11 +33,13 @@ from ..schemas import (
     ExamOut,
     QuestionIn,
     QuestionOut,
+    TerminateIn,
 )
 from ..streaming.service import service
 from ..utils import as_utc
 from .auth import user_out
-from .common import attempt_out, event_out, read_image
+from .common import attempt_out, event_out, finish_attempt, read_image
+from .ws import WS_SUBMITTED
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["proctor"], dependencies=[Depends(require_proctor)])
@@ -278,7 +280,7 @@ def delete_candidate(user_id: int, db: Session = Depends(get_db), user: User = D
     u = _candidate_or_404(db, user_id)
     attempts = db.query(Attempt).filter(Attempt.user_id == user_id).all()
     if any(a.status == AttemptStatus.in_progress for a in attempts):
-        raise HTTPException(409, "Thí sinh đang làm bài thi, không thể xoá. Hãy chờ thí sinh nộp bài rồi thử lại.")
+        raise HTTPException(409, "Thí sinh đang làm bài thi, không thể xoá. Hãy dừng bài thi của thí sinh này trước rồi thử lại.")
     attempt_ids = [a.id for a in attempts]
     for aid in attempt_ids:
         service.end_attempt(aid)  # lượt đang kiểm tra thiết bị: dừng luồng nền trước khi xoá bản ghi
@@ -337,30 +339,51 @@ def attempt_live(attempt_id: int):
     return {"online": True, **p.status(), "timings": p.analyzer.timings.summary() if p.analyzer else {}}
 
 
-@router.post("/attempts/{attempt_id}/resume")
-def resume_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
-    """Giám thị cho bài thi đang tạm dừng (do ồn) tiếp tục — bắt buộc từ lần dừng thứ 4."""
+def _change_pause(db: Session, attempt_id: int, change: Callable[[int], bool], error: str) -> dict:
     a = db.get(Attempt, attempt_id)
     if not a:
         raise HTTPException(404, "Không tìm thấy lượt thi")
-    if a.status != AttemptStatus.in_progress:
-        raise HTTPException(409, "NOT_IN_PROGRESS")
-    p = service.find_processor(attempt_id)
-    if p is not None and p.monitor.paused:
-        p.manual_resume()  # lưu DB + báo thí sinh/giám thị qua WS
-    elif a.paused_at is not None:
-        # không có luồng xử lý (vd server vừa khởi động lại) -> cập nhật trực tiếp
-        now = datetime.now(timezone.utc)
-        a.paused_total_s = (a.paused_total_s or 0.0) + max(0.0, (now - as_utc(a.paused_at)).total_seconds())
-        a.paused_at = None
-        db.commit()
-        service.notify_candidate(a.id, {"type": "resume", "pause_count": a.pause_count or 0, "by": "proctor"})
-    else:
-        raise HTTPException(409, "NOT_PAUSED")
-    db.refresh(a)
+    with service.finish_lock:  # không chen vào giữa lúc nộp bài / dừng hẳn
+        db.refresh(a)
+        if a.status != AttemptStatus.in_progress:
+            raise HTTPException(409, "NOT_IN_PROGRESS")
+        if not change(attempt_id):  # lưu CSDL + báo thí sinh/giám thị qua WS
+            raise HTTPException(409, error)
+        db.refresh(a)
+    return {"ok": True, "paused": a.paused_at is not None, "pause_reason": a.pause_reason,
+            "pause_count": a.pause_count or 0, "paused_total_s": round(a.paused_total_s or 0.0, 1)}
+
+
+@router.post("/attempts/{attempt_id}/pause")
+def pause_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
+    """Giám thị tạm dừng bài thi: đồng hồ đứng yên tới khi giám thị cho tiếp tục."""
+    out = _change_pause(db, attempt_id, service.proctor_pause, "ALREADY_PAUSED")
+    log.info("Giám thị %s tạm dừng lượt thi %s", user.username, attempt_id)
+    return out
+
+
+@router.post("/attempts/{attempt_id}/resume")
+def resume_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Depends(require_proctor)):
+    """Giám thị cho bài thi đang tạm dừng (vì bất kỳ lý do nào) tiếp tục."""
+    out = _change_pause(db, attempt_id, service.proctor_resume, "NOT_PAUSED")
     log.info("Giám thị %s cho lượt thi %s tiếp tục", user.username, attempt_id)
-    return {"ok": True, "paused": a.paused_at is not None, "pause_count": a.pause_count or 0,
-            "paused_total_s": round(a.paused_total_s or 0.0, 1)}
+    return out
+
+
+@router.post("/attempts/{attempt_id}/terminate", response_model=AttemptOut)
+def terminate_attempt(attempt_id: int, body: TerminateIn | None = None, db: Session = Depends(get_db),
+                      user: User = Depends(require_proctor)):
+    """Giám thị dừng hẳn (đình chỉ) bài thi: chấm điểm từ đáp án đã lưu, thí sinh không làm tiếp được."""
+    a = db.get(Attempt, attempt_id)
+    if not a:
+        raise HTTPException(404, "Không tìm thấy lượt thi")
+    reason = (body.reason if body else None) or None
+    if a.status == AttemptStatus.submitted or finish_attempt(
+            db, a, terminated_by=user.id, terminate_reason=reason) is None:
+        raise HTTPException(409, "ALREADY_ENDED")
+    service.close_cameras(a.id, {"type": "terminated", "reason": a.terminate_reason}, WS_SUBMITTED)
+    log.info("Giám thị %s đình chỉ lượt thi %s", user.username, attempt_id)
+    return attempt_out(a)
 
 
 @router.patch("/events/{event_id}", response_model=EventOut)
@@ -388,6 +411,7 @@ def exam_results(exam_id: int, db: Session = Depends(get_db)):
         rows.append({
             "username": a.user.username, "full_name": a.user.full_name, "status": a.status.value,
             "score": a.score, "risk_score": a.risk_score,
+            "terminated": a.terminated, "terminate_reason": a.terminate_reason,
             "confirmed_events": sum(1 for ev in a.events if ev.status == EventStatus.confirmed),
             "open_events": sum(1 for ev in a.events if ev.status == EventStatus.open),
         })

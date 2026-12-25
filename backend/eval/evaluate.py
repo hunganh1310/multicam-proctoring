@@ -25,7 +25,8 @@ sys.path.insert(0, str(ROOT))
 
 from app.risk.rules import PATTERN_LABELS, RULES  # noqa: E402
 
-# Hành vi được chấm = các luật theo thời gian + sự kiện theo mẫu (GAZE_REPEATED)
+# Hành vi được chấm = các luật theo thời gian + sự kiện theo mẫu (GAZE_REPEATED).
+# Nhãn/cảnh báo ngoài danh sách này (luật đã bỏ trong RETIRED_LABELS, còn ở labels.csv cũ) không được chấm.
 BEHAVIORS = [r.type for r in RULES] + list(PATTERN_LABELS)
 LABEL_VI = {r.type: r.label for r in RULES} | {k: v[0] for k, v in PATTERN_LABELS.items()}
 TOL_BEFORE = 1.0

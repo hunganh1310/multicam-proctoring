@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, camLabel, EVENT_LABELS, evidenceUrl, fmtTime, sideLabel } from '../../lib/api'
+import { api, attemptStatus, camLabel, EVENT_LABELS, evidenceUrl, fmtTime, sideLabel } from '../../lib/api'
 import { useProctorSocket } from '../../lib/proctorSocket'
 import { ClipPlayer } from '../../components/ClipPlayer'
 import { ImageView } from '../../components/VideoView'
 import { SyncStats } from '../../components/SyncStats'
-import { AudioLine, PauseControl } from '../../components/AudioStatus'
+import { AudioLine } from '../../components/AudioStatus'
+import { PauseButtons, PauseStatus, usePauseActions } from '../../components/PauseControl'
+import { pauseFromMessage, PauseLive } from '../../lib/pause'
 import { AlertLevel, StatusLight } from '../../components/StatusLight'
 
 interface Ev {
   id: number; type: string; label: string; severity: string; score: number; start_ts: number; end_ts: number | null; alert_ts: number
   cameras: string[]; confirmed_multi_view: boolean; details: any; evidence_image: string | null; evidence_clip: string | null; evidence_audio?: string | null; status: string; review_note: string
 }
-interface Detail {
+interface Detail extends PauseLive {
   id: number; exam_id: number; exam_title: string; username: string; full_name: string; status: string; verified: boolean; verify_score: number | null
-  alert_level: AlertLevel; score: number | null; started_at: string | null; submitted_at: string | null; desk_line: number; events: Ev[]
-  paused?: boolean; pause_count?: number; paused_total_s?: number
+  alert_level: AlertLevel; score: number | null; started_at: string | null; submitted_at: string | null; events: Ev[]
+  terminated?: boolean; terminate_reason?: string | null
 }
 
 const COLORS: Record<string, string> = { high: '#d92d3a', medium: '#e08a00', low: '#1f5eff' }
@@ -34,23 +36,26 @@ export default function AttemptView() {
   const load = useCallback(() => api<Detail>(`/api/attempts/${attemptId}`).then((x) => {
     setD(x)
     setSel((s) => (s ? x.events.find((e) => e.id === s.id) ?? s : x.events[x.events.length - 1]))
-  }), [attemptId])
-  useEffect(() => { load() }, [load])
-  // Trạng thái ban đầu (trước khi WS gửi status đầu tiên)
-  useEffect(() => { api(`/api/attempts/${attemptId}/live`).then((x) => x?.online && setLive((cur: any) => cur ?? x)).catch(() => undefined) }, [attemptId])
+  }).catch(() => undefined), [attemptId]) // mất mạng: tải lại khi WS nối lại
+  const loadLive = useCallback(() => api(`/api/attempts/${attemptId}/live`).then((x) => setLive(x?.online ? x : undefined)).catch(() => undefined), [attemptId])
+  const patchPause = useCallback((p: PauseLive) => {
+    setLive((cur: any) => cur && { ...cur, ...p })
+    setD((cur) => cur && { ...cur, ...p })
+  }, [])
+  // Một bộ trạng thái nút cho cả hai chỗ trên trang (khung Trực tiếp và khung Bằng chứng)
+  const pauseActions = usePauseActions(attemptId, (p) => { if (p) patchPause(p); else { void load(); void loadLive() } })
 
   const onMessage = useCallback((m: any) => {
     if (m.attempt_id !== attemptId) return
     if (m.type === 'status') setLive(m)
     else if (m.type === 'pause' || m.type === 'resume') {
-      const paused = m.type === 'pause'
-      setLive((cur: any) => ({ ...cur, paused, pause_count: m.pause_count, paused_total_s: m.paused_total_s,
-        pause_reason: paused ? m.reason : null, pause_manual: paused ? !!m.manual_resume : false }))
-      load()
+      patchPause(pauseFromMessage(m))
     }
     else if (['alert', 'alert_end', 'evidence', 'review', 'attempt'].includes(m.type)) load()
-  }, [attemptId, load])
-  const { frames } = useProctorSocket([attemptId], [attemptId], onMessage)
+  }, [attemptId, load, patchPause])
+  const { frames, connected } = useProctorSocket([attemptId], [attemptId], onMessage)
+  // Lúc mở trang và mỗi lần WS nối lại (có thể đã lỡ thông điệp)
+  useEffect(() => { void load(); void loadLive() }, [load, loadLive, connected])
 
   useEffect(() => { setNote(sel?.review_note ?? '') }, [sel?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -66,12 +71,14 @@ export default function AttemptView() {
   const span = Math.max(1, t1 - t0)
 
   if (!d) return <p className="muted">Đang tải…</p>
+  const pause: PauseLive | undefined = d.status !== 'in_progress' ? undefined : live?.paused !== undefined ? live : d
   return (
     <div>
       <div className="row" style={{ marginBottom: 12 }}>
         <Link to={`/proctor/exam/${d.exam_id}/monitor`}>← {d.exam_title}</Link>
         <h1 style={{ margin: 0 }}>{d.full_name || d.username}</h1>
-        <span className="muted">{d.status}{d.score != null ? ` · điểm ${d.score}` : ''}</span>
+        <span className={d.terminated ? 'badge high' : 'muted'}>{attemptStatus(d)}</span>
+        <span className="muted">{d.terminate_reason ? `Lý do: ${d.terminate_reason} · ` : ''}{d.score != null ? `điểm ${d.score}` : ''}</span>
         <span className="spacer" />
         <StatusLight level={d.alert_level} />
       </div>
@@ -81,9 +88,7 @@ export default function AttemptView() {
           <h2>Trực tiếp</h2>
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <ImageView src={frames[attemptId]?.main} label="Webcam" />
-            <ImageView src={frames[attemptId]?.side} label={sideLabel(live?.side_source)}>
-              <div className="desk-line" style={{ top: `${(live?.desk_line ?? d.desk_line) * 100}%` }} />
-            </ImageView>
+            <ImageView src={frames[attemptId]?.side} label={sideLabel(live?.side_source)} />
           </div>
           {live && (
             <div className="muted" style={{ marginTop: 8 }}>
@@ -97,11 +102,12 @@ export default function AttemptView() {
               </div>
             </div>
           )}
-          {d.status === 'in_progress' && (
-            <div className="row" style={{ marginTop: 6 }}>
-              <PauseControl attemptId={attemptId} st={live?.paused !== undefined ? live : { paused: d.paused, pause_count: d.pause_count, paused_total_s: d.paused_total_s }} onDone={load} />
+          {pause ? (
+            <div style={{ marginTop: 10 }}>
+              <div className="row"><PauseButtons st={pause} actions={pauseActions} /></div>
+              <PauseStatus st={pause} actions={pauseActions} />
             </div>
-          )}
+          ) : pauseActions.err && <p className="error">{pauseActions.err}</p>}
           <p className="muted">Xác thực: {d.verified ? 'đạt' : 'chưa'}{d.verify_score != null ? ` (cosine ${d.verify_score})` : ''}</p>
         </div>
 
@@ -127,11 +133,13 @@ export default function AttemptView() {
                 </>
               )}
               <div className="field" style={{ marginTop: 8 }}><textarea placeholder="Ghi chú của giám thị" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+              <p className="muted" style={{ margin: '0 0 8px' }}>Trạng thái: {STATUS_LABEL[sel.status]}</p>
               <div className="row">
-                <span className="muted">Trạng thái: {STATUS_LABEL[sel.status]}</span><span className="spacer" />
                 <button className="danger" onClick={() => review('confirmed')}>Xác nhận gian lận</button>
                 <button className="ghost" onClick={() => review('dismissed')}>Bác bỏ</button>
+                {pause && <PauseButtons st={pause} actions={pauseActions} />}
               </div>
+              {pause && <PauseStatus st={pause} actions={pauseActions} />}
             </>
           ) : <p className="muted">Chọn một sự kiện.</p>}
         </div>
