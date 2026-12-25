@@ -34,6 +34,8 @@ report/*.acn
 report/*.acr
 report/*.alg
 report_overleaf.zip
+# Ghi chú vận hành máy chủ (cá nhân)
+/run.md
 
 # Claude Code (cấu hình cá nhân)
 .claude/settings.local.json

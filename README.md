@@ -5,7 +5,8 @@ hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đ
 
 - Thí sinh: đăng nhập → kết nối webcam + camera phụ (điện thoại quét QR, hoặc webcam thứ hai cắm USB) → làm bài trắc nghiệm có hẹn giờ.
 - Giám thị: tạo ca thi/câu hỏi/thí sinh, xem trực tiếp 2 camera của mọi thí sinh, nhận cảnh báo thời gian thực,
-  xem ảnh/clip bằng chứng, xác nhận hoặc bác bỏ.
+  xem ảnh/clip bằng chứng, xác nhận hoặc bác bỏ, tạm dừng / tiếp tục / kết thúc bài thi của từng thí sinh.
+- Bài thi tự tạm dừng khi mất webcam, camera phụ hoặc micro; giám thị bấm tiếp tục thì thí sinh mới làm bài tiếp.
 - Pipeline CV: YuNet + SFace (phát hiện/xác thực mặt), MediaPipe Face Landmarker (tư thế đầu),
   MediaPipe Hand Landmarker (cử chỉ tay), YOLO11n (người, điện thoại, sách).
 - Risk engine: máy trạng thái theo thời gian, kết hợp hai góc camera (xác nhận / phản bác) để giảm báo động nhầm.
@@ -32,7 +33,15 @@ hiện hành vi gian lận** – Đồ án tốt nghiệp, Trường CNTT&TT, Đ
 | `frontend/` | React + Vite (thí sinh, điện thoại, giám thị) |
 | `report/` | quyển đồ án LaTeX (mẫu SOICT) |
 
-> Đưa lên Internet (Vercel + AWS), vận hành và xử lý sự cố: [DEPLOY.md](DEPLOY.md).
+## Bản đang chạy
+
+| Thành phần | Nơi chạy |
+|---|---|
+| Giao diện | Vercel: <https://multicam-proctoring-frontend.vercel.app> |
+| API, WebSocket, nhận diện | AWS EC2 tại Hà Nội, sau Caddy (HTTPS tự động) |
+
+Máy chủ chỉ bật khi cần, nên có lúc trang mở được nhưng không đăng nhập được.
+Cấu hình máy chủ: `docker-compose.prod.yml`, `deploy/`, `.env.example`.
 
 ## Chạy trên máy cá nhân (Windows)
 
@@ -59,15 +68,6 @@ cd ..\backend
 - Không có camera nào? Dùng thí sinh giả lập phát video: `python scripts/simulate_client.py --user sv01 --main a.mp4 --side b.mp4`.
 - GPU: đặt `PROCTOR_DEVICE=cuda:0` (cần cài PyTorch bản CUDA) để YOLO chạy trên GPU.
 
-## Docker Compose
-
-```powershell
-copy .env.example .env      # sửa HOST_LAN_IP = IP LAN của máy (ipconfig)
-docker compose up --build
-```
-
-Mở `https://localhost:8443`. Dữ liệu (CSDL, bằng chứng) nằm trong volume `proctor-data`.
-
 ## Cấu hình chính (biến môi trường `PROCTOR_*`)
 
 | Biến | Mặc định | Ý nghĩa |
@@ -78,6 +78,7 @@ Mở `https://localhost:8443`. Dữ liệu (CSDL, bằng chứng) nằm trong vo
 | `PROCTOR_VERIFY_THRESHOLD` | 0.363 | ngưỡng cosine SFace |
 | `PROCTOR_SYNC_TOLERANCE_MS` | nửa chu kỳ (100) | lệch tối đa khi ghép khung 2 camera |
 | `PROCTOR_YOLO_MODEL` | yolo11n.pt | đổi sang mô hình đã fine-tune |
+| `PROCTOR_DEVICE_LOST_PAUSE_S` | 5 | mất camera/micro quá số giây này thì tự tạm dừng bài thi |
 | `PROCTOR_PUBLIC_BASE_URL` | tự phát hiện | URL điện thoại dùng (mã QR) |
 
 Ngưỡng thời gian của từng hành vi nằm trong `backend/app/risk/rules.py`.

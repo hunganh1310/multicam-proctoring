@@ -1,6 +1,6 @@
 # Triển khai (deployment.md)
 
-Hướng dẫn từng bước cho người dùng nằm ở `DEPLOY.md` (gốc repo); file này ghi quyết định và lý do. Sửa cách triển khai thì cập nhật cả hai.
+Đã triển khai xong. File này ghi quyết định và lý do; lệnh vận hành hằng ngày (SSH, cập nhật, bật/tắt máy) nằm ở `run.md` (gốc repo, gitignore, chỉ có trên máy người dùng). Hướng dẫn cài từ đầu là `DEPLOY.md` cũ, đã xoá, xem lại bằng `git show 7ab0535:DEPLOY.md`.
 
 Agent `deployer` đọc file này trước khi sửa bất cứ gì liên quan đến Docker, Caddy, Vercel hay server.
 

@@ -105,9 +105,10 @@ Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1*
 - [x] Màn hình đồng ý: bỏ "giọng đọc", sửa dấu cách.
 - [x] Chốt phiên bản thư viện (`requirements.txt`, `Dockerfile`). Bản không chốt kéo mediapipe 1.5.0 và báo nhầm tay 2 lần trong cùng kịch bản; bản chốt (1.2.3) không báo nhầm.
 - [x] Build image + chạy `docker-compose.prod.yml` thật (Docker Desktop, Caddy cert nội bộ, trang tĩnh khác origin): đủ 6 cảnh báo của kịch bản giả lập (ABSENT, MULTI_PERSON, PHONE, BOOK, LOUD_NOISE, OTHER_VOICE), không thừa, có ảnh/clip/WAV; thêm CAMERA_LOST khi đóng điện thoại. `backup.sh` và lệnh đổi mật khẩu trong `DEPLOY.md` chạy đúng.
-- [x] `DEPLOY.md` ở gốc repo: hướng dẫn AWS + Vercel từng bước, có bảng số thí sinh theo số CPU (khoảng 4 thí sinh cùng lúc; 8 CPU không giúp thêm vì dùng chung mô hình).
+- [x] `DEPLOY.md` ở gốc repo (đã xoá sau khi triển khai xong, còn trong git ở commit 7ab0535): hướng dẫn AWS + Vercel từng bước, có bảng số thí sinh theo số CPU (khoảng 4 thí sinh cùng lúc; 8 CPU không giúp thêm vì dùng chung mô hình).
 - [ ] Báo cáo: bỏ phần chỉ số, đổi ca 11 thành "Đạt", cập nhật luật tay và 86 test. **Chờ đồng bộ với bản người dùng đang sửa trên Overleaf** rồi mới sửa `report/`.
-- [ ] Người dùng: tạo AWS/Vercel theo `DEPLOY.md`; thử SEB thật, micro thật, điện thoại thật.
+- [x] Người dùng tạo AWS/Vercel và triển khai xong (`/api/health` trả `models_ready: true` ngày 25/12/2026).
+- [ ] Người dùng: thử SEB thật, micro thật, điện thoại thật.
 
 ## Đợt 6 — Quản lý thí sinh (người dùng yêu cầu 25/12/2026)
 
