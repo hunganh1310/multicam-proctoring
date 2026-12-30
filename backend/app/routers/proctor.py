@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 
 import cv2
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
@@ -38,7 +38,7 @@ from ..schemas import (
 from ..streaming.service import service
 from ..utils import as_utc
 from .auth import user_out
-from .common import attempt_out, event_out, finish_attempt, read_image
+from .common import attempt_out, event_out, face_analyzer, finish_attempt, read_image
 from .ws import WS_SUBMITTED
 
 log = logging.getLogger(__name__)
@@ -135,9 +135,33 @@ def exam_seb_file(exam_id: int, db: Session = Depends(get_db)):
 
 @router.delete("/exams/{exam_id}")
 def delete_exam(exam_id: int, db: Session = Depends(get_db)):
-    db.delete(_exam_or_404(db, exam_id))
-    db.commit()
+    """Xoá ca thi cùng mọi lượt thi, sự kiện và file bằng chứng.
+
+    SQLite cấp lại id lượt thi đã xoá cho lượt thi mới, nên bộ xử lý và file của lượt cũ phải được dọn hết: nếu không,
+    thí sinh mới sẽ bị so với khuôn mặt của người cũ."""
+    e = _exam_or_404(db, exam_id)
+    with service.finish_lock:  # không thí sinh nào bắt đầu làm bài trong lúc đang xoá
+        attempts = db.query(Attempt.id, Attempt.status).filter(Attempt.exam_id == exam_id).all()
+        if any(st == AttemptStatus.in_progress for _, st in attempts):
+            raise HTTPException(409, "Đang có thí sinh làm bài trong ca thi này, không thể xoá. Hãy kết thúc bài thi của họ trước.")
+        attempt_ids = [aid for aid, _ in attempts]
+        for aid in attempt_ids:
+            service.end_attempt(aid)
+        db.delete(e)
+        db.commit()
+        for aid in attempt_ids:
+            service.end_attempt(aid)  # camera kịp nối lại trong lúc xoá sẽ tạo bộ xử lý mới
+            if aid in service.main_conns or aid in service.side_conns:
+                service.close_cameras(aid, {"type": "terminated", "reason": "Ca thi đã bị xoá."}, WS_SUBMITTED)
+    _delete_attempt_files(attempt_ids)
     return {"ok": True}
+
+
+def _check_questions_editable(db: Session, exam_id: int) -> None:
+    """Đổi câu hỏi khi đã có người làm bài sẽ xoá đáp án đã lưu (khoá ngoại CASCADE) và làm sai điểm. Gọi khi giữ `finish_lock`."""
+    if db.query(Attempt.id).filter(Attempt.exam_id == exam_id,
+                                   Attempt.status.in_((AttemptStatus.in_progress, AttemptStatus.submitted))).first():
+        raise HTTPException(409, "Ca thi đã có thí sinh làm bài nên không đổi được câu hỏi. Hãy tạo ca thi mới nếu cần đề khác.")
 
 
 @router.put("/exams/{exam_id}/questions", response_model=list[QuestionOut])
@@ -146,11 +170,14 @@ def replace_questions(exam_id: int, body: list[QuestionIn], db: Session = Depend
     for q in body:
         if not 0 <= q.correct_index < len(q.options):
             raise HTTPException(400, f"Đáp án đúng không hợp lệ ở câu: {q.text[:40]}")
-    e.questions.clear()
-    db.flush()
-    for i, q in enumerate(body):
-        e.questions.append(Question(order=i, text=q.text, options=q.options, correct_index=q.correct_index))
-    db.commit()
+    with service.finish_lock:  # không thí sinh nào bắt đầu làm bài trong lúc đang thay câu hỏi
+        if [(q.text, q.options, q.correct_index) for q in e.questions] != [(q.text, q.options, q.correct_index) for q in body]:
+            _check_questions_editable(db, exam_id)
+            e.questions.clear()
+            db.flush()
+            for i, q in enumerate(body):
+                e.questions.append(Question(order=i, text=q.text, options=q.options, correct_index=q.correct_index))
+            db.commit()
     return [QuestionOut.model_validate(q) for q in e.questions]
 
 
@@ -175,16 +202,18 @@ def parse_questions(filename: str, raw: bytes) -> list[QuestionIn]:
 
 
 @router.post("/exams/{exam_id}/questions/import", response_model=list[QuestionOut])
-async def import_questions(exam_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+def import_questions(exam_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
     try:
-        qs = parse_questions(file.filename or "", await file.read())
+        qs = parse_questions(file.filename or "", file.file.read())
     except Exception as e:
         raise HTTPException(400, f"File không hợp lệ: {e}") from e
     e = _exam_or_404(db, exam_id)
-    base = len(e.questions)
-    for i, q in enumerate(qs):
-        e.questions.append(Question(order=base + i, text=q.text, options=q.options, correct_index=q.correct_index))
-    db.commit()
+    with service.finish_lock:
+        _check_questions_editable(db, exam_id)
+        base = len(e.questions)
+        for i, q in enumerate(qs):
+            e.questions.append(Question(order=base + i, text=q.text, options=q.options, correct_index=q.correct_index))
+        db.commit()
     return [QuestionOut.model_validate(q) for q in e.questions]
 
 
@@ -242,6 +271,12 @@ def _delete_personal_files(user_id: int, attempt_ids: list[int]) -> None:
             (s.faces_dir / name).unlink(missing_ok=True)
         except OSError as e:
             log.warning("Không xoá được ảnh khuôn mặt %s: %s", name, e)
+    _delete_attempt_files(attempt_ids)
+
+
+def _delete_attempt_files(attempt_ids: list[int]) -> None:
+    """Xoá bằng chứng và khung thô của các lượt thi."""
+    s = get_settings()
     for aid in attempt_ids:
         # Khung thô: attempt_{id}_{thời gian}, mỗi lần chạy bộ xử lý một thư mục (xem RawRecorder)
         for d in (s.evidence_dir / f"attempt_{aid}", *s.recordings_dir.glob(f"attempt_{aid}_*")):
@@ -298,13 +333,12 @@ def delete_candidate(user_id: int, db: Session = Depends(get_db), user: User = D
 
 
 @router.post("/candidates/{user_id}/photo", response_model=CandidateOut)
-async def upload_photo(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+def upload_photo(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Ảnh chân dung tham chiếu (ảnh thẻ) dùng để xác thực danh tính."""
     u = _candidate_or_404(db, user_id)
-    if not service.analyzer_ready.wait(timeout=60) or service.analyzer is None:
-        raise HTTPException(503, f"Mô hình CV chưa sẵn sàng: {service.analyzer_error}")
-    img = await read_image(file)
-    emb, msg = service.analyzer.face.enroll(img)
+    fa = face_analyzer()
+    img = read_image(file)
+    emb, msg = fa.enroll(img)
     if emb is None:
         raise HTTPException(400, msg)
     s = get_settings()
@@ -321,6 +355,15 @@ async def upload_photo(user_id: int, file: UploadFile = File(...), db: Session =
 def exam_attempts(exam_id: int, db: Session = Depends(get_db)):
     atts = db.query(Attempt).filter(Attempt.exam_id == exam_id).order_by(Attempt.risk_score.desc()).all()
     return [attempt_out(a) for a in atts]
+
+
+@router.get("/exams/{exam_id}/events", response_model=list[EventOut])
+def exam_events(exam_id: int, limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db)):
+    """Các cảnh báo gần nhất của cả ca thi, mới nhất trước (bỏ các cảnh báo đã bác bỏ)."""
+    _exam_or_404(db, exam_id)
+    evs = (db.query(Event).join(Attempt).filter(Attempt.exam_id == exam_id, Event.status != EventStatus.dismissed)
+           .order_by(Event.alert_ts.desc(), Event.id.desc()).limit(limit))
+    return [event_out(e) for e in evs]
 
 
 @router.get("/attempts/{attempt_id}", response_model=AttemptDetail)

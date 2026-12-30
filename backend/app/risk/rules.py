@@ -38,6 +38,8 @@ class Context:
     glance_max_s: float = 2.5      # dài hơn -> không phải "liếc" (để LOOK_* xử lý)
     glance_window_s: float = 30.0
     glance_count: int = 5          # số lần liếc trong cửa sổ để cảnh báo
+    max_hole_s: float = 1.2        # hai lần quan sát cách nhau quá mức này -> có khoảng không biết chuyện gì xảy ra
+    hole_credit_s: float = 0.5     # khoảng trống đó chỉ được tính bấy nhiêu giây vào thời gian vi phạm
     glance_escalate_s: float = 120.0  # cảnh báo lặp lại trong khoảng này -> severity medium
 
 
@@ -73,7 +75,27 @@ def ev_absent(obs, ctx) -> Evidence:
         ev[MAIN] = True if not _feat(obs, MAIN, "person_present") else (False if _feat(obs, MAIN, "face_present") else None)
     if _avail(obs, SIDE):
         ev[SIDE] = not bool(_feat(obs, SIDE, "person_present"))
+        if ev[SIDE] and ev.get(MAIN) is False:
+            ev[SIDE] = None  # webcam thấy rõ mặt: camera phụ đặt sai hướng (SIDE_NO_VIEW), không phải vắng mặt
     return ev
+
+
+def ev_face_hidden(obs, ctx) -> Evidence:
+    """Webcam thấy người mà không thấy mặt: quay lưng, che mặt, cúi gập đầu. Khi đó không xét được hướng nhìn và danh
+    tính. Chỉ webcam cho biết điều này; không thấy cả người thì để ABSENT xét."""
+    if not _avail(obs, MAIN):
+        return {}
+    # YuNet bỏ sót mà Face Landmarker vẫn bắt được mặt (có góc đầu) thì vẫn là thấy mặt
+    if _feat(obs, MAIN, "face_present") or _feat(obs, MAIN, "yaw") is not None:
+        return {MAIN: False}
+    return {MAIN: True if _feat(obs, MAIN, "person_present") else None}
+
+
+def ev_side_no_view(obs, ctx) -> Evidence:
+    """Webcam thấy mặt mà camera phụ không thấy người: camera phụ bị xoay hoặc đặt sai hướng."""
+    if not (_avail(obs, SIDE) and _feat(obs, MAIN, "face_present")):
+        return {}
+    return {SIDE: not _feat(obs, SIDE, "person_present")}
 
 
 def ev_multi_person(obs, ctx) -> Evidence:
@@ -153,6 +175,8 @@ def ev_book(obs, ctx) -> Evidence:
 
 RULES: list[Rule] = [
     Rule("ABSENT", "Thí sinh vắng mặt", "high", 5.0, 3.0, 15.0, ev_absent, gap=1.5),
+    Rule("FACE_HIDDEN", "Không thấy mặt thí sinh", "medium", 8.0, 8.0, None, ev_face_hidden, primary=MAIN, gap=1.5),
+    Rule("SIDE_NO_VIEW", "Camera phụ không thấy thí sinh", "low", 15.0, 15.0, None, ev_side_no_view, gap=1.5),
     Rule("MULTI_PERSON", "Có người thứ hai", "high", 3.0, 1.5, None, ev_multi_person),
     Rule("PHONE", "Phát hiện điện thoại", "high", 1.5, 0.6, None, ev_phone, gap=1.5),
     Rule("BOOK", "Phát hiện sách/tài liệu", "medium", 3.0, 1.5, None, ev_book, gap=1.5),

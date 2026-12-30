@@ -7,13 +7,18 @@
 // Lưới chụp (xem .claude/context/protocol.md): P = 1000 / capture_hz (capture_hz lấy từ `hello`, mặc định 5).
 // Chụp tại mốc k·P theo đồng hồ server: next = ceil((Date.now() + offset) / P) · P, hẹn giờ next − offset − Date.now().
 // Hai camera (webcam + điện thoại/webcam USB) cùng lưới nên khung cùng mốc k được chụp gần như cùng lúc.
-// Đến mốc mà khung trước chưa gửi xong / bufferedAmount > 256 KB / hẹn giờ trễ quá P/2 → BỎ cả mốc (không dồn).
+// Đến mốc mà mạng đang nghẽn / khung trước chưa nén xong / hẹn giờ trễ quá P/2 → BỎ cả mốc (không dồn).
+//
+// Đo nghẽn: server báo nhận từng khung (`ack`). Quá MIN_INFLIGHT khung chưa được báo nhận nghĩa là hình đang kẹt trên
+// đường truyền → bỏ mốc, nên hình tới server không bao giờ cũ quá khoảng 1 s. bufferedAmount không đủ để biết điều này
+// vì hệ điều hành và proxy còn giữ thêm dữ liệu. Suốt STALL_MS không có `ack` nào về → kết nối coi như chết, nối lại
+// ngay. Còn `ack` về, dù chậm, thì giữ kết nối: cắt đi chỉ làm mạng yếu phải gánh thêm dữ liệu dở dang.
 //
 // Thích ứng: hạ chất lượng trước (bậc TIERS), chỉ khi ở bậc thấp nhất mới giảm fps (chụp mốc chẵn 2P, vẫn thẳng lưới).
 // Trần chất lượng là bậc mặc định (512 px, 0,6): ưu tiên băng thông và đồng bộ hơn độ nét, không tự nâng lên 640.
 //
 // Âm thanh (camera chính): MicCapture gọi sendAudio() với gói AUD1 theo cùng lưới P gốc (không nhân bước nhảy fps).
-// Gói âm thanh nhỏ (~1,6 KB/200 ms) được ưu tiên: chỉ bỏ khi bufferedAmount > AUDIO_BUFFER_HIGH (gấp đôi ngưỡng ảnh).
+// Gói âm thanh nhỏ (~1,6 KB/200 ms) được ưu tiên: vẫn gửi khi ảnh phải bỏ mốc, chỉ bỏ khi bufferedAmount > AUDIO_BUFFER_HIGH.
 
 const MAGIC = [0x46, 0x52, 0x4d, 0x31] // 'FRM1'
 const HEADER = 20
@@ -21,12 +26,19 @@ const HEADER = 20
 /** Bậc chất lượng: [chiều rộng px, chất lượng JPEG]. Bậc 0 = mặc định = trần (không có bậc 640). */
 export const TIERS: ReadonlyArray<readonly [number, number]> = [[512, 0.6], [480, 0.5], [384, 0.5], [320, 0.45]]
 export const DEFAULT_TIER = 0
-const BUFFER_HIGH = 256 * 1024 // byte
-const AUDIO_BUFFER_HIGH = 512 * 1024 // byte — âm thanh được gửi cả khi ảnh đã phải bỏ mốc
+const BUFFER_HIGH = 64 * 1024 // byte
+const AUDIO_BUFFER_HIGH = 96 * 1024 // byte
+const MIN_INFLIGHT = 3
+const MAX_INFLIGHT = 5
+const STALL_MS = 6000
+const OPEN_TIMEOUT_MS = 10000
+const CLOSE_ABANDONED = 4000 // tự bỏ kết nối kẹt để nối lại: server coi như rớt mạng, không phải tắt camera
 const DROP_WINDOW_MS = 2000
 const DROP_LIMIT = 2
 const DOWNGRADE_COOLDOWN_MS = 2000
 const UPGRADE_AFTER_MS = 10000
+const UPGRADE_AFTER_MAX_MS = 80000 // vừa nâng bậc đã nghẽn lại → lần sau chờ lâu gấp đôi, để không lên xuống liên tục
+const WEAK_HOLD_MS = 8000
 const STATS_EVERY_MS = 2000
 const DEFAULT_HZ = 5
 
@@ -48,6 +60,8 @@ export interface StreamerStats {
   dropped: number
   /** băng thông gửi (kbit/s) */
   kbps: number
+  /** chất lượng đường truyền để hiện cho thí sinh */
+  net: 'good' | 'weak' | 'lost'
   lastError?: string
   /** mã đóng WS khiến streamer dừng hẳn (4400/4401/4409/4410) */
   closeCode?: number
@@ -98,11 +112,21 @@ export class CameraStreamer {
   private dropTimes: number[] = []
   private lastChange = 0
   private lastTrouble = 0
+  private upgradeAfter = UPGRADE_AFTER_MS
+  private lastUpgrade = -Infinity
+  private acks = false
+  /** khung đã gửi mà server chưa báo nhận */
+  private inflight: { seq: number; t: number }[] = []
+  private lastAck = 0
+  /** RTT nhỏ nhất của cả kết nối (ms): độ trễ của đường truyền khi không nghẽn */
+  private baseRtt = 0
+  private endedSent = false
+  private openTimer?: number
   private winBytes = 0
   private winStart = 0
   stats: StreamerStats = {
     sent: 0, fps: 0, offsetMs: 0, rttMs: 0, connected: false, hz: DEFAULT_HZ, effHz: DEFAULT_HZ,
-    tier: tierLabel(DEFAULT_TIER), tierIndex: DEFAULT_TIER, dropped: 0, kbps: 0,
+    tier: tierLabel(DEFAULT_TIER), tierIndex: DEFAULT_TIER, dropped: 0, kbps: 0, net: 'lost',
   }
 
   constructor(stream: MediaStream, private o: StreamerOptions) {
@@ -133,7 +157,7 @@ export class CameraStreamer {
     window.clearTimeout(this.retryTimer)
     const ws = this.ws
     this.ws = undefined
-    ws?.close()
+    ws?.close(1000) // chủ động dừng: server phân biệt với rớt mạng
   }
 
   // ------------------------------------------------------------ kết nối
@@ -162,9 +186,16 @@ export class CameraStreamer {
     }
     ws.binaryType = 'arraybuffer'
     this.ws = ws
+    this.acks = false
+    this.inflight = []
+    this.lastAck = 0
+    this.baseRtt = 0
+    this.endedSent = false
+    this.openTimer = window.setTimeout(() => this.abandon('Kết nối máy chủ camera quá lâu. Đang thử lại…'), OPEN_TIMEOUT_MS)
     let opened = false
     ws.onopen = () => {
       if (ws !== this.ws) return
+      window.clearTimeout(this.openTimer)
       opened = true
       this.retry = 0
       this.stats.connected = true
@@ -184,16 +215,22 @@ export class CameraStreamer {
       let msg: any
       try { msg = JSON.parse(ev.data) } catch { return }
       if (msg.type === 'hello') {
+        this.acks = msg.ack === true
         const hz = Number(msg.capture_hz)
         this.hz = hz > 0 && hz <= 30 ? hz : DEFAULT_HZ
         this.stats.hz = this.hz
         this.stats.effHz = this.hz / this.stride
         // Ước lượng thô ban đầu (sai số = độ trễ một chiều) cho tới khi có mẫu ping/pong.
         if (!this.samples.length && typeof msg.server_ts === 'number') this.offset = msg.server_ts - Date.now()
+      } else if (msg.type === 'ack') {
+        while (this.inflight.length && this.inflight[0].seq <= msg.seq) this.inflight.shift()
+        this.lastAck = performance.now()
+        return
       } else if (msg.type === 'pong') {
         const t1 = Date.now()
         this.samples.push([msg.t0, msg.ts, t1])
         if (this.samples.length > 30) this.samples.shift()
+        this.baseRtt = Math.min(this.baseRtt || Infinity, t1 - msg.t0)
         this.updateOffset()
         if (this.samples.length >= 3) this.startCapture()
       }
@@ -212,9 +249,9 @@ export class CameraStreamer {
         return
       }
       if (ev.code === 4410) {
-        // Camera phụ vừa được thay bằng nguồn khác (điện thoại ↔ webcam USB): không giành lại
+        // Đã có kết nối khác cho cùng camera (điện thoại ↔ webcam USB, trang mở ở cửa sổ khác): không giành lại
         this.stats.closeCode = ev.code
-        this.stats.lastError = 'Camera phụ đã được chuyển sang thiết bị khác.'
+        this.stats.lastError = 'Camera này đã được chuyển sang thiết bị hoặc cửa sổ khác.'
         this.closed = true
         this.emitStats()
         return
@@ -239,6 +276,19 @@ export class CameraStreamer {
     }
   }
 
+  /** Bỏ kết nối đang kẹt và nối lại. Không chờ `onclose`: khi mất mạng trình duyệt có thể mất cả phút mới báo đóng. */
+  private abandon(reason: string) {
+    const ws = this.ws
+    if (this.closed || !ws) return
+    this.ws = undefined // mọi handler của kết nối cũ tự bỏ qua
+    this.clearTimers()
+    this.stats.connected = false
+    this.stats.lastError = reason
+    this.emitStats()
+    ws.close(CLOSE_ABANDONED)
+    this.reconnectLater()
+  }
+
   private reconnectLater() {
     if (this.closed) return
     const delay = Math.min(10000, 500 * 2 ** this.retry++)
@@ -251,6 +301,7 @@ export class CameraStreamer {
     window.clearInterval(this.clockTimer)
     window.clearInterval(this.statsTimer)
     window.clearTimeout(this.startTimer)
+    window.clearTimeout(this.openTimer)
     this.capturing = false
   }
 
@@ -317,19 +368,30 @@ export class CameraStreamer {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     const now = performance.now()
     const P = this.period()
-    const buffered = ws.bufferedAmount
     const late = Date.now() + this.offset - mark
-    if (late > P / 2 || this.busy || buffered > BUFFER_HIGH) {
+    const jammed = this.jammed(ws)
+    if (late > P / 2 || this.busy || jammed) {
       this.registerDrop(now)
-      this.adapt(now, buffered)
+      this.adapt(now)
       return
     }
     // Camera bị rút: thẻ <video> vẫn giữ khung cuối, gửi lặp lại thì server không biết là đã mất hình
-    if (this.track?.readyState === 'ended') return
+    if (this.track?.readyState === 'ended') {
+      if (!this.endedSent) ws.send(JSON.stringify({ type: 'camera_ended' })) // không phải do mạng: server xử lý sớm hơn
+      this.endedSent = true
+      return
+    }
     const v = this.video
     if (!v.videoWidth || !v.videoHeight) return
     this.capture(ws)
-    this.adapt(now, buffered)
+    this.adapt(now)
+  }
+
+  /** Hình đang kẹt trên đường truyền. Mạng có RTT lớn thì cho phép nhiều khung trên đường hơn. */
+  private jammed(ws: WebSocket) {
+    if (ws.bufferedAmount > BUFFER_HIGH) return true
+    const allowed = Math.ceil(this.baseRtt / this.period()) + 2
+    return this.acks && this.inflight.length >= Math.min(MAX_INFLIGHT, Math.max(MIN_INFLIGHT, allowed))
   }
 
   private registerDrop(now: number) {
@@ -338,21 +400,26 @@ export class CameraStreamer {
     this.dropTimes.push(now)
   }
 
-  private adapt(now: number, buffered: number) {
+  private adapt(now: number) {
     if (document.hidden) return
     while (this.dropTimes.length && this.dropTimes[0] < now - DROP_WINDOW_MS) this.dropTimes.shift()
-    const congested = buffered > BUFFER_HIGH || this.dropTimes.length >= DROP_LIMIT
+    const congested = this.dropTimes.length >= DROP_LIMIT
     if (congested) {
       this.lastTrouble = now
       if (now - this.lastChange < DOWNGRADE_COOLDOWN_MS) return
+      if (now - this.lastUpgrade < UPGRADE_AFTER_MS) {
+        this.upgradeAfter = Math.min(UPGRADE_AFTER_MAX_MS, this.upgradeAfter * 2)
+        this.lastUpgrade = -Infinity // một lần nâng hụt chỉ tính một lần
+      }
       if (this.tier < TIERS.length - 1) this.tier++
       else if (this.stride === 1) this.stride = 2 // bậc thấp nhất rồi: giảm fps, chụp mốc chẵn 2P
       else return
     } else {
-      if (now - this.lastTrouble < UPGRADE_AFTER_MS || now - this.lastChange < UPGRADE_AFTER_MS) return
+      if (now - this.lastTrouble < this.upgradeAfter || now - this.lastChange < this.upgradeAfter) return
       if (this.stride > 1) this.stride = 1 // khôi phục fps trước, rồi mới nâng chất lượng
       else if (this.tier > 0) this.tier--
-      else return
+      else { this.upgradeAfter = UPGRADE_AFTER_MS; return }
+      this.lastUpgrade = now
     }
     this.lastChange = now
     this.dropTimes = []
@@ -365,8 +432,10 @@ export class CameraStreamer {
   private capture(ws: WebSocket) {
     const v = this.video
     const [tw, quality] = TIERS[this.tier]
-    const w = Math.min(tw, v.videoWidth)
-    const h = Math.round((v.videoHeight / v.videoWidth) * w)
+    // Ảnh dọc (điện thoại dựng đứng): giới hạn chiều cao, nếu không ảnh lớn gấp hơn 3 lần ảnh ngang cùng chiều rộng
+    const scale = Math.min(1, tw / v.videoWidth, (tw * 1.25) / v.videoHeight)
+    const w = Math.round(v.videoWidth * scale)
+    const h = Math.round(v.videoHeight * scale)
     if (this.canvas.width !== w) this.canvas.width = w
     if (this.canvas.height !== h) this.canvas.height = h
     const ctx = this.canvas.getContext('2d')
@@ -383,7 +452,8 @@ export class CameraStreamer {
         const buf = new ArrayBuffer(HEADER + jpeg.length)
         const dv = new DataView(buf)
         MAGIC.forEach((b, i) => dv.setUint8(i, b))
-        dv.setUint32(4, this.seq++ >>> 0, true)
+        const seq = this.seq++ >>> 0
+        dv.setUint32(4, seq, true)
         dv.setFloat64(8, ts, true)
         dv.setUint16(16, w, true)
         dv.setUint16(18, h, true)
@@ -392,6 +462,7 @@ export class CameraStreamer {
         this.winBytes += buf.byteLength
         this.stats.sent++
         const now = performance.now()
+        if (this.acks) this.inflight.push({ seq, t: now })
         this.sentTimes.push(now)
         while (this.sentTimes.length && this.sentTimes[0] < now - 3000) this.sentTimes.shift()
         this.stats.fps = Math.round((this.sentTimes.length / 3) * 10) / 10
@@ -420,6 +491,10 @@ export class CameraStreamer {
   // ------------------------------------------------------------ thống kê
   private sendClientStats() {
     const now = performance.now()
+    if (this.inflight.length && now - Math.max(this.lastAck, this.inflight[0].t) > STALL_MS && !document.hidden) {
+      this.abandon('Mạng bị đứng, đang nối lại…')
+      return
+    }
     const secs = Math.max(0.001, (now - this.winStart) / 1000)
     this.stats.kbps = Math.round((this.winBytes * 8) / 1000 / secs)
     this.stats.dropped = this.dropped
@@ -438,6 +513,8 @@ export class CameraStreamer {
 
   private emitStats() {
     this.stats.dropped = this.dropped
+    this.stats.net = !this.stats.connected ? 'lost'
+      : this.lastTrouble > 0 && performance.now() - this.lastTrouble < WEAK_HOLD_MS ? 'weak' : 'good'
     this.o.onStats?.({ ...this.stats })
   }
 }

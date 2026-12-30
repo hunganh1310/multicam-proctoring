@@ -9,11 +9,26 @@ export function ClipPlayer({ clip, audio }: { clip: string; audio?: string | nul
   const [fps, setFps] = useState(5)
   const [i, setI] = useState(0)
   const [playing, setPlaying] = useState(true)
+  const [err, setErr] = useState('')
+  const [attempt, setAttempt] = useState(0) // tăng để tải lại sau khi lỗi
   const aRef = useRef<HTMLAudioElement>(null)
 
   useEffect(() => {
-    fetch(evidenceUrl(clip)).then((r) => r.json()).then((m) => { setFrames(m.frames); setFps(m.fps); setI(0) }).catch(() => setFrames([]))
-  }, [clip])
+    let off = false
+    setFrames([]); setErr('')
+    fetch(evidenceUrl(clip)).then((r) => {
+      if (!r.ok) throw new Error(r.status === 404 ? 'Đoạn video không còn trên máy chủ.' : r.status === 401 ? 'Phiên đăng nhập đã hết hạn, hãy đăng nhập lại.' : 'Không tải được đoạn video.')
+      return r.json()
+    }).then((m) => {
+      if (off) return
+      if (!m.frames?.length) throw new Error('Đoạn video không có hình.')
+      setFrames(m.frames); setFps(m.fps); setI(0)
+    }).catch((e) => {
+      // TypeError = fetch không tới được máy chủ, SyntaxError = manifest hỏng: thông báo gốc là tiếng Anh
+      if (!off) setErr(e instanceof TypeError || e instanceof SyntaxError ? 'Không tải được đoạn video. Kiểm tra mạng rồi thử lại.' : e.message)
+    })
+    return () => { off = true }
+  }, [clip, attempt])
 
   const rel = (k: number) => (frames.length ? frames[k].ts - frames[0].ts : 0)
   const frameAt = (sec: number) => {
@@ -50,19 +65,27 @@ export function ClipPlayer({ clip, audio }: { clip: string; audio?: string | nul
     if (a) { a.pause(); a.currentTime = Math.max(0, rel(k)) }
   }
 
+  if (err) {
+    return (
+      <div className="row" role="alert">
+        <span className="error">{err}</span>
+        <button className="small ghost" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
+      </div>
+    )
+  }
   if (!frames.length) return <p className="muted">Đang chuẩn bị đoạn video…</p>
   return (
     <div>
-      <img src={evidenceUrl(`${clip}/${frames[i].file}`)} style={{ width: '100%', borderRadius: 8, background: '#000' }} alt="clip" />
+      <img src={evidenceUrl(`${clip}/${frames[i].file}`)} className="evidence-img" alt={`Đoạn video bằng chứng, khung ${i + 1}/${frames.length}`} />
       <div className="row">
-        <button className="small" onClick={toggle}>{playing ? 'Tạm dừng' : 'Phát'}</button>
-        <input type="range" min={0} max={frames.length - 1} value={i} onChange={(e) => seek(Number(e.target.value))} style={{ flex: 1 }} />
-        <a href={evidenceUrl(`${clip}/clip.mp4`)} className="muted">Tải mp4</a>
+        <button className="small ghost" onClick={toggle}>{playing ? 'Tạm dừng' : 'Phát'}</button>
+        <input type="range" aria-label="Vị trí trong đoạn video" aria-valuetext={`${rel(i).toFixed(0)} giây`} min={0} max={frames.length - 1} value={i} onChange={(e) => seek(Number(e.target.value))} style={{ flex: 1, width: 'auto', minWidth: 80 }} />
+        <a href={evidenceUrl(`${clip}/clip.mp4`)} className="muted">Tải MP4</a>
       </div>
       {audio && (
         <div className="row" style={{ marginTop: 4 }}>
           <span className="muted" style={{ fontSize: 12 }}>Âm thanh</span>
-          <audio ref={aRef} controls preload="metadata" src={evidenceUrl(audio)} style={{ flex: 1, height: 32 }}
+          <audio ref={aRef} aria-label="Âm thanh bằng chứng" controls preload="metadata" src={evidenceUrl(audio)} style={{ flex: 1, height: 32 }}
             onPlay={(e) => {
               const a = e.currentTarget
               if (Math.abs(a.currentTime - rel(i)) > 0.3 && !playing) a.currentTime = Math.max(0, rel(i))

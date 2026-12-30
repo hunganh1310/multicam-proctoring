@@ -6,6 +6,7 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
@@ -27,13 +28,16 @@ router = APIRouter()
 WS_BAD_CAMERA = 4400
 WS_UNAUTHORIZED = 4401
 WS_SUBMITTED = 4409     # đã nộp bài hoặc bị giám thị đình chỉ
-WS_REPLACED = 4410      # camera phụ đã được thay bằng một kết nối mới hơn (điện thoại <-> webcam USB)
+WS_REPLACED = 4410      # đã có kết nối mới hơn của cùng camera (điện thoại <-> webcam USB, hoặc nối lại sau khi rớt mạng)
+# Mã đóng khi phía thí sinh chủ động đóng (dừng camera, rời trang). Rớt mạng: 1005 (uvicorn báo mã này khi TCP đứt mà
+# không có gói đóng) hoặc 1006; trình duyệt tự bỏ kết nối đang kẹt để nối lại: 4000.
+CLEAN_CLOSE = (1000, 1001)
 
 _closing: set[asyncio.Task] = set()  # giữ tham chiếu để task đóng kết nối không bị thu gom
 
 
 def _close_replaced(ws: WebSocket) -> None:
-    """Đóng kết nối camera phụ cũ ở nền: kết nối nửa mở có thể khiến bắt tay đóng chờ tới hàng chục giây."""
+    """Đóng kết nối camera cũ ở nền: kết nối nửa mở có thể khiến bắt tay đóng chờ tới hàng chục giây."""
     async def run() -> None:
         try:
             await ws.close(code=WS_REPLACED)
@@ -77,7 +81,7 @@ def _authorize_camera_code(attempt_id: int, camera: str, token: str, ticket: str
         return a, 0
 
 
-async def _handle_text(ws: WebSocket, text: str, proc=None, camera: str = "") -> None:
+async def _handle_text(reply: Callable[[dict], Awaitable[None]], text: str, proc=None, camera: str = "") -> None:
     """Thông điệp text từ camera: `ping` (đồng bộ đồng hồ kiểu NTP) và `stats_client` (thống kê phía client)."""
     try:
         msg = json.loads(text)
@@ -87,9 +91,11 @@ async def _handle_text(ws: WebSocket, text: str, proc=None, camera: str = "") ->
         return
     t = msg.get("type")
     if t == "ping":
-        await ws.send_text(json.dumps({"type": "pong", "t0": msg.get("t0"), "ts": time.time() * 1000.0}))
+        await reply({"type": "pong", "t0": msg.get("t0"), "ts": time.time() * 1000.0})
     elif t == "stats_client" and proc is not None:
         proc.set_client_stats(camera, msg)
+    elif t == "camera_ended" and proc is not None:  # camera bị rút trong khi mạng vẫn tốt
+        proc.devices.fault(camera, time.time())
 
 
 @router.websocket("/ws/cam/{attempt_id}/{camera}")
@@ -107,12 +113,15 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
     if proc is None:  # vừa kết thúc giữa lúc xác thực và lúc này
         await ws.close(code=WS_SUBMITTED)
         return
+    # Mỗi camera mỗi lúc chỉ một kết nối: kết nối mới thay kết nối cũ để hai nguồn không trộn vào một bộ đệm, và để
+    # kết nối cũ đã chết vì rớt mạng (server chưa biết) không báo mất camera sau khi thí sinh đã nối lại
+    conns = service.side_conns if camera == "side" else service.main_conns
+    old = conns.get(attempt_id)
+    conns[attempt_id] = ws
+    if old is not None:
+        service.candidates.get(attempt_id, set()).discard(old)
+        _close_replaced(old)
     if camera == "side":
-        # Mỗi lúc chỉ một nguồn camera phụ: kết nối mới thay kết nối cũ để hai góc quay không trộn vào một bộ đệm
-        old = service.side_conns.get(attempt_id)
-        service.side_conns[attempt_id] = ws
-        if old is not None:
-            _close_replaced(old)
         # Vé WS chỉ cấp cho trang thi -> webcam USB; điện thoại dùng phone_token
         proc.side_source = "usb" if ticket else "phone"
     proc.set_connected(camera, True)
@@ -120,11 +129,25 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
         service.candidates.setdefault(attempt_id, set()).add(ws)
     # capture_hz: client chụp tại các mốc k·P theo đồng hồ server, P = 1000/capture_hz ms (lưới chung 2 camera)
     hello = {"type": "hello", "camera": camera, "server_ts": time.time() * 1000.0,
-             "capture_hz": get_settings().effective_capture_hz}
+             "capture_hz": get_settings().effective_capture_hz,
+             "ack": True}  # server báo nhận từng khung: client biết khung nào còn kẹt trên đường truyền
     if camera == "main":  # âm thanh gửi chung WS camera chính (gói AUD1)
         hello["audio"] = {"codec": "mulaw", "rate": SAMPLE_RATE, "channels": CHANNELS,
                           "chunk_ms": round(1000.0 / get_settings().effective_capture_hz)}
-    n = 0
+    n, clean, gone = 0, False, False
+
+    async def reply(m: dict) -> None:
+        """Trả lời thí sinh. Client đã đóng thì thôi gửi, nhưng vẫn đọc nốt các gói đã nhận và mã đóng thật."""
+        nonlocal gone
+        if gone:
+            return
+        try:
+            await ws.send_text(json.dumps(m))
+        except WebSocketDisconnect:
+            gone = True
+        except RuntimeError:  # server vừa đóng kết nối này (bài thi bị đình chỉ): vòng nhận sẽ tự dừng
+            pass
+
     try:
         await ws.send_text(json.dumps(hello))
         if (camera == "main" and proc.pause.paused  # kết nối lại khi đang tạm dừng -> báo ngay
@@ -133,10 +156,11 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
         while True:
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
+                clean = msg.get("code") in CLEAN_CLOSE
                 break
-            if ws.application_state != WebSocketState.CONNECTED:
+            if not gone and ws.application_state != WebSocketState.CONNECTED:
                 break  # server đã đóng (bài thi bị đình chỉ), bỏ các gói tới muộn
-            if camera == "side" and service.side_conns.get(attempt_id) is not ws:
+            if conns.get(attempt_id) is not ws:
                 break  # đã bị thay bằng nguồn khác
             if msg.get("bytes") is not None:
                 data = msg["bytes"]
@@ -153,22 +177,22 @@ async def camera_ws(ws: WebSocket, attempt_id: int, camera: str, token: str = ""
                 except ValueError:
                     continue
                 proc.push_frame(frame)
+                await reply({"type": "ack", "seq": frame.seq})
                 n += 1
                 if n % 50 == 0:  # báo lại cho client độ trễ một chiều ước lượng
-                    await ws.send_text(json.dumps({"type": "stats", "received": n,
-                                                   "one_way_ms": round((frame.recv_ts - frame.ts) * 1000, 1)}))
+                    await reply({"type": "stats", "received": n, "one_way_ms": round((frame.recv_ts - frame.ts) * 1000, 1)})
             elif msg.get("text") is not None:
-                await _handle_text(ws, msg["text"], proc, camera)
+                await _handle_text(reply, msg["text"], proc, camera)
     except WebSocketDisconnect:
         pass
     finally:
         if camera == "main":
             service.candidates.get(attempt_id, set()).discard(ws)
-        replaced = camera == "side" and service.side_conns.get(attempt_id) is not ws
-        if camera == "side" and not replaced:
-            service.side_conns.pop(attempt_id, None)
+        replaced = conns.get(attempt_id) is not ws
+        if not replaced:
+            conns.pop(attempt_id, None)
         if not replaced and service.find_processor(attempt_id) is proc:
-            proc.set_connected(camera, False)
+            proc.set_connected(camera, False, clean)
 
 
 @router.websocket("/ws/proctor")
@@ -184,6 +208,7 @@ async def proctor_ws(ws: WebSocket, token: str = ""):
         return
     client = ProctorClient(ws, u.id)
     service.proctors.add(client)
+    sender = asyncio.create_task(client.run())
     try:
         while True:
             text = await ws.receive_text()
@@ -193,11 +218,14 @@ async def proctor_ws(ws: WebSocket, token: str = ""):
                 continue
             t = msg.get("type")
             if t == "subscribe":
-                client.subscriptions = set(int(x) for x in msg.get("attempts", []))
-                client.full_rate = set(int(x) for x in msg.get("full_rate", []))
+                client.subscribe({int(x) for x in msg.get("attempts", [])}, {int(x) for x in msg.get("full_rate", [])},
+                                 bool(msg.get("ack")))
+            elif t == "ack":
+                client.on_ack(int(msg.get("n") or 0))
             elif t == "ping":
-                await ws.send_text(json.dumps({"type": "pong", "t0": msg.get("t0"), "ts": time.time() * 1000.0}))
+                client.send_text(json.dumps({"type": "pong", "t0": msg.get("t0"), "ts": time.time() * 1000.0}))
     except WebSocketDisconnect:
         pass
     finally:
         service.proctors.discard(client)
+        sender.cancel()

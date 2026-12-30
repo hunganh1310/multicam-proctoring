@@ -36,6 +36,8 @@ SAFETY_S = 3.0           # đoạn diễn phải dài hơn t_single (1 camera) �
 
 BEHAVIORS = [r.type for r in RULES] + list(PATTERN_LABELS)
 T_SINGLE = {r.type: r.t_single for r in RULES}
+# Luật thêm sau khi chốt kịch bản quay, chưa có động tác diễn riêng
+NOT_SCRIPTED = {"FACE_HIDDEN", "SIDE_NO_VIEW"}
 
 
 @dataclass(frozen=True)
@@ -205,7 +207,7 @@ def validate(scenarios: list[Scenario] = SCENARIOS) -> list[str]:
                 errs.append(f"{a.code}: {a.dur}s quá ngắn cho {lb} (t_single={T_SINGLE[lb]}s)")
     cov = coverage(scenarios)
     for b in BEHAVIORS:
-        if cov[b] < MIN_PER_BEHAVIOR:
+        if b not in NOT_SCRIPTED and cov[b] < MIN_PER_BEHAVIOR:
             errs.append(f"{b}: chỉ có {cov[b]} lần (< {MIN_PER_BEHAVIOR})")
     for s in scenarios:
         for c in s.actions:

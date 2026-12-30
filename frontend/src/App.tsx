@@ -22,7 +22,8 @@ function Guard({ role, children }: { role: 'candidate' | 'proctor'; children: JS
   return children
 }
 
-function TopBar() {
+/** `locked`: thí sinh đang làm bài. Ẩn link và nút đăng xuất để không bấm nhầm mà rời bài thi. */
+function TopBar({ locked }: { locked: boolean }) {
   const s = getSession()
   const nav = useNavigate()
   const loc = useLocation()
@@ -30,15 +31,16 @@ function TopBar() {
   const onCandidates = loc.pathname.startsWith('/proctor/candidates')
   return (
     <header className="topbar">
-      <Link to={s.user.role === 'proctor' ? '/proctor' : '/candidate'} className="brand">ProctorCam</Link>
+      {locked ? <span className="brand" translate="no">ProctorCam</span>
+        : <Link to={s.user.role === 'proctor' ? '/proctor' : '/candidate'} className="brand" translate="no">ProctorCam</Link>}
       {s.user.role === 'proctor' && (
-        <nav>
-          <Link to="/proctor" className={onCandidates ? undefined : 'active'}>Ca thi</Link>
-          <Link to="/proctor/candidates" className={onCandidates ? 'active' : undefined}>Thí sinh</Link>
+        <nav aria-label="Trang giám thị">
+          <Link to="/proctor" className={onCandidates ? undefined : 'active'} aria-current={onCandidates ? undefined : 'page'}>Ca thi</Link>
+          <Link to="/proctor/candidates" className={onCandidates ? 'active' : undefined} aria-current={onCandidates ? 'page' : undefined}>Thí sinh</Link>
         </nav>
       )}
-      <span className="muted">{s.user.full_name || s.user.username} · {s.user.role === 'proctor' ? 'Giám thị' : 'Thí sinh'}</span>
-      <button className="ghost" onClick={() => { setSession(null); nav('/login') }}>Đăng xuất</button>
+      <span className="muted user">{s.user.full_name || s.user.username} · {s.user.role === 'proctor' ? 'Giám thị' : 'Thí sinh'}</span>
+      {!locked && <button className="ghost small" onClick={() => { setSession(null); nav('/login') }}>Đăng xuất</button>}
     </header>
   )
 }
@@ -47,6 +49,7 @@ export default function App() {
   const nav = useNavigate()
   const loc = useLocation()
   const [sebNeeded, setSebNeeded] = useState(false)
+  const [examActive, setExamActive] = useState(false)
   useEffect(() => onSebRequired(() => { candidateSession.stop(); setSebNeeded(true) }), [])
   // Rời trang lượt thi (vd đăng xuất, về danh sách) thì ẩn trang hướng dẫn SEB
   useEffect(() => { if (!loc.pathname.startsWith('/candidate')) setSebNeeded(false) }, [loc.pathname])
@@ -57,13 +60,15 @@ export default function App() {
       <Route path="/phone/:attemptId" element={<PhoneCam />} />
       <Route path="*" element={
         <>
-          <TopBar />
-          <main className="container">
+          {/* Chuyển focus bằng mã, không đổi URL (SEB tính khoá theo URL trang) */}
+          <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Tới nội dung chính</a>
+          <TopBar locked={examActive} />
+          <main id="main" tabIndex={-1} className="container">
             {sebNeeded ? <SebRequired onBack={() => { setSebNeeded(false); nav('/candidate') }} /> : (
             <Routes>
               <Route path="/candidate" element={<Guard role="candidate"><CandidateHome /></Guard>} />
               <Route path="/candidate/attempt/:id/check" element={<Guard role="candidate"><PreCheck /></Guard>} />
-              <Route path="/candidate/attempt/:id/exam" element={<Guard role="candidate"><ExamRoom /></Guard>} />
+              <Route path="/candidate/attempt/:id/exam" element={<Guard role="candidate"><ExamRoom onActive={setExamActive} /></Guard>} />
               <Route path="/proctor" element={<Guard role="proctor"><ProctorHome /></Guard>} />
               <Route path="/proctor/candidates" element={<Guard role="proctor"><Candidates /></Guard>} />
               <Route path="/proctor/exam/:id" element={<Guard role="proctor"><ExamEdit /></Guard>} />

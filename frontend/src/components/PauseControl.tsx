@@ -41,11 +41,11 @@ export function usePauseActions(attemptId: number, onChange: (st: PauseLive | nu
 export function PauseButtons({ st, actions, small }: { st: PauseLive; actions: PauseActions; small?: boolean }) {
   const { busy, run } = actions
   const cls = small ? ' small' : ''
-  const pause = <button className={'pause' + cls} disabled={busy} onClick={() => run('pause')}>Tạm dừng bài thi</button>
+  const pause = <button className={'ghost' + cls} disabled={busy} onClick={() => run('pause')}>Tạm dừng bài thi</button>
   if (!st.paused) return pause
   return (
     <>
-      <button className={'ok' + cls} disabled={busy} onClick={() => run('resume')}>Tiếp tục bài thi</button>
+      <button className={cls.trim() || undefined} disabled={busy} onClick={() => run('resume')}>Tiếp tục bài thi</button>
       {!st.pause_manual && pause}
       <button className={'ghost danger' + cls} style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => run('terminate')}>Kết thúc bài thi</button>
     </>
@@ -67,7 +67,7 @@ export function PauseStatus({ st, actions }: { st: PauseLive; actions: PauseActi
         <span key={d.key} className={'badge ' + (d.ok ? 'ok' : 'high')}>{d.label}: {d.ok ? 'có tín hiệu' : 'mất tín hiệu'}</span>
       ))}
       {(st.pause_count ?? 0) > 0 && <span className="muted">đã dừng {st.pause_count} lần{st.paused_total_s ? `, ${Math.round(st.paused_total_s)} s` : ''}</span>}
-      {actions.err && <span className="error">{actions.err}</span>}
+      {actions.err && <span className="error" role="alert">{actions.err}</span>}
     </div>
   )
 }

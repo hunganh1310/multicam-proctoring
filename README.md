@@ -78,7 +78,8 @@ cd ..\backend
 | `PROCTOR_VERIFY_THRESHOLD` | 0.363 | ngưỡng cosine SFace |
 | `PROCTOR_SYNC_TOLERANCE_MS` | nửa chu kỳ (100) | lệch tối đa khi ghép khung 2 camera |
 | `PROCTOR_YOLO_MODEL` | yolo11n.pt | đổi sang mô hình đã fine-tune |
-| `PROCTOR_DEVICE_LOST_PAUSE_S` | 5 | mất camera/micro quá số giây này thì tự tạm dừng bài thi |
+| `PROCTOR_DEVICE_LOST_PAUSE_S` | 5 | rút camera, đóng trang camera hoặc mất micro quá số giây này thì tự tạm dừng bài thi |
+| `PROCTOR_NETWORK_LOST_PAUSE_S` | 15 | như trên khi rớt mạng |
 | `PROCTOR_PUBLIC_BASE_URL` | tự phát hiện | URL điện thoại dùng (mã QR) |
 
 Ngưỡng thời gian của từng hành vi nằm trong `backend/app/risk/rules.py`.

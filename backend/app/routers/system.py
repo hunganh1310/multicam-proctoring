@@ -72,7 +72,8 @@ def evidence_file(rel: str, token: str):
     p = _safe_path(get_settings().evidence_dir, rel)
     if p.is_dir():
         p = p / "manifest.json"
-    return FileResponse(p)
+    # Bằng chứng không đổi sau khi ghi: mở lại không phải tải lại
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600, immutable"})
 
 
 @router.get("/files/faces/{name}")

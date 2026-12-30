@@ -26,10 +26,21 @@ from .sync import CAMERAS, MAIN, SIDE, FrameSynchronizer
 
 log = logging.getLogger(__name__)
 
-# Gói âm thanh chờ CV xử lý tới cùng mốc thời gian (để lấy `mouth_moving` tương ứng) tối đa bấy nhiêu giây
-AUDIO_HOLD_S = 1.0
+# Gói âm thanh chờ CV xử lý tới cùng mốc thời gian (để lấy `mouth_moving` tương ứng) tối đa mức chờ ghép hai camera
+# (`sync_max_wait_s`) cộng thêm bấy nhiêu giây. CV theo kịp thì không phải chờ.
+AUDIO_HOLD_MARGIN_S = 1.0
 MOUTH_MATCH_S = 0.6     # dung sai ghép gói âm thanh với quan sát camera chính
 AUDIO_RECEIVING_S = 3.0
+# Hình tới trễ hơn, hoặc nhận được ít khung hơn tỉ lệ này so với capture_hz -> báo giám thị "mạng yếu"
+NET_WEAK_DELAY_S = 1.0
+NET_WEAK_FPS_RATIO = 0.6
+# Camera chập chờn: các lần ngắt đều ngắn hơn ngưỡng CAMERA_LOST nhưng cộng lại quá nhiều thì vẫn ghi CAMERA_LOST
+BLIND_GAP_S = 1.2       # im lặng quá mức này mới tính là không nhìn thấy
+BLIND_WINDOW_S = 60.0
+BLIND_LIMIT_S = 30.0
+BLIND_REPEAT_S = 300.0  # mỗi camera báo chập chờn không dày hơn mức này
+MIN_FRAME_STEP_S = 0.05 # giờ chụp phải tiến ít nhất bấy nhiêu thì khung mới được tính là hình mới
+UNPAIRED_LIMIT_S = 10.0 # camera vẫn gửi nhưng hình tới quá trễ, không ghép và phân tích được suốt bấy lâu -> CAMERA_LOST
 
 
 class AttemptProcessor:
@@ -58,7 +69,8 @@ class AttemptProcessor:
         self.persist_alert = persist_alert
         self.persist_update = persist_update
         self.buffers = {c: RingBuffer(settings.ring_seconds) for c in CAMERAS}
-        self.sync = FrameSynchronizer(self.buffers, settings.sync_tolerance_s)
+        self.sync = FrameSynchronizer(self.buffers, settings.sync_tolerance_s, wait_s=settings.sync_wait_s,
+                                      max_wait_s=settings.sync_max_wait_s, stale_s=settings.stale_ms / 1000.0)
         self.engine = RiskEngine(
             on_alert=self._on_alert, on_end=self._on_end, verify_threshold=settings.verify_threshold
         )
@@ -71,6 +83,13 @@ class AttemptProcessor:
         # Thống kê do client tự báo qua {"type":"stats_client"} (bậc chất lượng, mốc bị bỏ, kbps)
         self.client_stats: dict[str, dict] = {}
         self._lost_flag: dict[str, bool] = {c: False for c in CAMERAS}
+        self._blind: dict[str, deque[tuple[float, float]]] = {c: deque() for c in CAMERAS}  # (lúc xét, số giây mất hình)
+        self._blind_reported: dict[str, float] = {}
+        self._unpaired: dict[str, float] = {}            # camera còn gửi mà không được phân tích -> từ lúc nào
+        self._newest_ts: dict[str, float] = {}           # giờ chụp mới nhất đã được tính là có tín hiệu
+        self._bad_image: set[str] = set()                # camera mà ảnh gần nhất không giải mã được
+        self._last_check = time.time()
+        self._cur_frames: dict[str, Frame | None] = {}   # bộ khung đang phân tích
         self._active = False           # chỉ phân tích khi đang làm bài
         self._active_since: float | None = None
         self._main_connected_at: float | None = None
@@ -84,11 +103,14 @@ class AttemptProcessor:
         self._audio_lock = threading.RLock()
         self.pause = pause or PauseState()
         self.monitor = AudioMonitor(AudioProfile.from_json(audio_profile), self.pause)
-        self.devices = DeviceWatch(require_side, settings.device_lost_pause_s, settings.stale_ms / 1000.0, time.time())
+        self.devices = DeviceWatch(require_side, settings.device_lost_pause_s, settings.stale_ms / 1000.0, time.time(),
+                                   settings.network_lost_pause_s)
         self.persist_pause = persist_pause
         self.notify_candidate = notify_candidate or (lambda m: None)
         self.tick = 0
         self.last_obs: dict[str, CameraObservation] = {}
+        # Quan sát gần nhất CÓ HÌNH của mỗi camera: thiếu một vòng thì vòng sau vẫn dùng lại được kết quả cũ còn tươi
+        self._prev_obs: dict[str, CameraObservation] = {}
         self.last_latency_ms = 0.0
         self._last_verify = 0.0
         self._thread: threading.Thread | None = None
@@ -118,7 +140,11 @@ class AttemptProcessor:
 
     def push_frame(self, f: Frame) -> None:
         self.buffers[f.camera].push(f)
-        self.devices.seen(f.camera, f.recv_ts)
+        # Gói vẫn tới mà không giám sát được gì (ảnh hỏng, giờ chụp đứng yên) thì coi như camera đã mất: nếu không,
+        # gửi rác là tắt được nhận diện mà không sinh cảnh báo nào
+        if f.camera not in self._bad_image and f.ts - self._newest_ts.get(f.camera, float("-inf")) >= MIN_FRAME_STEP_S:
+            self._newest_ts[f.camera] = f.ts
+            self.devices.seen(f.camera, f.recv_ts)
         if self.raw is not None and self.active:
             self.raw.write(f)
 
@@ -135,29 +161,14 @@ class AttemptProcessor:
                 out[k] = v
         self.client_stats[cam] = out
 
-    def kbps(self, window: float = 3.0) -> dict[str, float]:
-        """Băng thông nhận thực tế mỗi camera (kbit/s) trong `window` giây gần nhất."""
-        out = {}
-        for c, b in self.buffers.items():
-            f = b.latest()
-            if f is None:
-                out[c] = 0.0
-                continue
-            n = sum(len(x.jpeg) for x in b.between(f.ts - window, f.ts))
-            out[c] = round(n * 8 / 1000.0 / window, 1)
-        return out
-
-    def set_connected(self, cam: str, ok: bool) -> None:
+    def set_connected(self, cam: str, ok: bool, clean: bool = False) -> None:
+        """`clean`: phía thí sinh chủ động đóng kết nối (rời trang, rút camera), không phải rớt mạng."""
         self.connected[cam] = ok
         if ok:
-            self._lost_flag[cam] = False
             if cam == MAIN:
                 self._main_connected_at = time.time()
         else:
-            self.devices.dropped(cam)
-        if not ok and self.active and not self._lost_flag[cam]:
-            self._lost_flag[cam] = True
-            self.engine.instant("CAMERA_LOST", time.time(), {"camera": cam, "reason": "disconnect"}, cameras=[cam])
+            self.devices.dropped(cam, time.time(), clean)
         self.emit({"type": "camera", "attempt_id": self.attempt_id, "camera": cam, "connected": ok})
 
     def start(self) -> None:
@@ -196,25 +207,36 @@ class AttemptProcessor:
             except Exception:
                 log.exception("kiểm tra thiết bị lỗi (attempt %s)", self.attempt_id)
             dt = time.perf_counter() - t0
+            if self.active and self.analyzer is not None:
+                self.analyzer.governor.report(dt / period, time.time())
             self._stop.wait(max(0.005, period - dt))
 
     def step(self, now: float, synced=None) -> dict[str, CameraObservation] | None:
         """Một vòng xử lý. `synced` được truyền vào khi phát lại offline."""
         self._check_lost(now)
         if synced is None:
-            synced = self.sync.latest(require_new=True)
+            synced = self.sync.latest(now)
         if synced is None:
+            self._check_unpaired(now, None)
             self._emit_status(now)
             return None
+        for c, f in self._cur_frames.items():
+            if f is not None and f is not synced.frames.get(c):
+                f.release()
+        self._cur_frames = synced.frames
+        self._check_unpaired(now, synced)
         verify_ref = None
         if self.ref_embedding is not None and now - self._last_verify >= self.s.verify_interval_s:
             verify_ref = self.ref_embedding
         obs = (
-            self.analyzer.analyze(synced, self.tick, self.last_obs, verify_ref=verify_ref)
+            self.analyzer.analyze(synced, self.tick, self._prev_obs, verify_ref=verify_ref)
             if self.analyzer
             else {}
         )
         self.tick += 1
+        for c, o in obs.items():
+            if synced.get(c) is not None:
+                (self._bad_image.discard if o.available else self._bad_image.add)(c)
         if self._stop.is_set():  # bài thi kết thúc trong lúc đang phân tích -> bỏ kết quả
             return None
         if verify_ref is not None:
@@ -230,20 +252,49 @@ class AttemptProcessor:
         else:
             self._main_hist.append((synced.ts, None, None))
         self.last_obs = obs
+        self._prev_obs.update({c: o for c, o in obs.items() if o.available})
         self.last_latency_ms = (time.time() - synced.ts) * 1000.0 if synced.ts > 1e9 else 0.0
         self._emit_status(now)
         return obs
 
     def _check_lost(self, now: float) -> None:
+        """CAMERA_LOST khi camera đã từng có hình mà ngừng quá `camera_lost_event_s` (chập chờn ngắn hơn thì bỏ qua)."""
         for cam in CAMERAS:
-            f = self.buffers[cam].latest()
-            if f is None or not self.connected[cam]:
+            last = self.devices.last_seen(cam)
+            if last is None:
                 continue
-            if (now - f.recv_ts) * 1000 > self.s.stale_ms and not self._lost_flag[cam]:
-                self._lost_flag[cam] = True
-                self.engine.instant("CAMERA_LOST", now, {"camera": cam}, cameras=[cam])
-            elif (now - f.recv_ts) * 1000 <= self.s.stale_ms:
+            silent = now - max(last, self._active_since or 0.0)
+            blind = self._blind[cam]
+            while blind and now - blind[0][0] > BLIND_WINDOW_S:
+                blind.popleft()
+            if silent <= self.s.camera_lost_event_s:
                 self._lost_flag[cam] = False
+                if silent > BLIND_GAP_S:
+                    blind.append((now, min(silent, now - self._last_check)))
+                    total = sum(dt for _, dt in blind)
+                    if total > BLIND_LIMIT_S and now - self._blind_reported.get(cam, 0.0) > BLIND_REPEAT_S:
+                        blind.clear()
+                        self._blind_reported[cam] = now
+                        self.engine.instant("CAMERA_LOST", now, {
+                            "camera": cam, "since": now - BLIND_WINDOW_S, "reason": "unstable",
+                            "blind_s": round(total, 1)}, cameras=[cam])
+            elif not self._lost_flag[cam]:
+                self._lost_flag[cam] = True
+                blind.clear()
+                reason = "disconnect" if not self.connected[cam] else "bad_image" if cam in self._bad_image else "no_frames"
+                self.engine.instant("CAMERA_LOST", now, {"camera": cam, "since": last, "reason": reason}, cameras=[cam])
+        self._last_check = now
+
+    def _check_unpaired(self, now: float, synced) -> None:
+        """CAMERA_LOST khi camera vẫn gửi nhưng hình không hề được phân tích (trễ quá giới hạn chờ ghép; `synced` = None:
+        vòng này không có bộ khung nào)."""
+        for cam in CAMERAS:
+            if (synced is not None and synced.get(cam) is not None) or not self.devices.has_signal(cam, now):
+                self._unpaired.pop(cam, None)
+            elif now - self._unpaired.setdefault(cam, now) > UNPAIRED_LIMIT_S:
+                since, self._unpaired[cam] = self._unpaired[cam], float("inf")  # một lần mỗi đợt
+                self.engine.instant("CAMERA_LOST", now, {"camera": cam, "since": since, "reason": "too_late"},
+                                    cameras=[cam])
 
     # ------------------------------------------------------------------ âm thanh
     def _mouth_at(self, t: float) -> tuple[bool | None, bool | None]:
@@ -262,9 +313,9 @@ class AttemptProcessor:
         last_obs_ts = self._main_hist[-1][0] if self._main_hist else None
         while self._audio_pending:
             c = self._audio_pending[0]
-            # chờ CV xử lý tới cùng mốc để có mouth_moving tương ứng (tối đa AUDIO_HOLD_S)
-            if (self.active and self.analyzer is not None and last_obs_ts is not None
-                    and c.end_ts > last_obs_ts + 0.3 and now - c.recv_ts < AUDIO_HOLD_S):
+            # Webcam còn hình thì chờ CV xử lý tới cùng mốc để có mouth_moving tương ứng
+            if (self.active and self.analyzer is not None and last_obs_ts is not None and self.devices.has_signal(MAIN, now)
+                    and c.end_ts > last_obs_ts + 0.3 and now - c.recv_ts < self.s.sync_max_wait_s + AUDIO_HOLD_MARGIN_S):
                 break
             self._audio_pending.popleft()
             c.db, c.speech, c.vad_ratio = self.vad.analyze(c.pcm, c.rate, self.monitor.profile.noise_db)
@@ -276,8 +327,9 @@ class AttemptProcessor:
             with self._audio_lock:
                 acts = self.monitor.update(c.ts, c.duration, c.db, c.speech, face, mouth)
                 self._apply_audio(acts)
-        if self.active and self.connected[MAIN]:
-            since = max(self._active_since or now, self._main_connected_at or 0.0)
+        # Chỉ xét khi webcam (chung kết nối với micro) còn hình: rớt mạng không phải là mất micro
+        if self.active and self.connected[MAIN] and self.devices.has_signal(MAIN, now):
+            since = max(self._active_since or now, self._main_connected_at or 0.0, self.devices.main_since)
             with self._audio_lock:
                 self._apply_audio(self.monitor.check_mic(now, self.audio.last_recv, since))
 
@@ -355,7 +407,8 @@ class AttemptProcessor:
         if self._stop.is_set():  # bài thi đã kết thúc: không ghi thêm cảnh báo
             return
         name = f"ev_{int(a.alert_ts * 1000)}_{a.type.lower()}"
-        frames = self.sync.at(a.alert_ts).frames if a.tier != "instant" else {c: self.buffers[c].latest() for c in CAMERAS}
+        # Cảnh báo theo luật: đúng bộ khung vừa phân tích (camera chậm có thể được ghép với khung lệch mốc)
+        frames = self._cur_frames if a.tier != "instant" else {c: self.buffers[c].latest() for c in CAMERAS}
         is_audio = a.type in AUDIO_EVENT_TYPES
         note = ""
         if is_audio:
@@ -417,12 +470,13 @@ class AttemptProcessor:
     def status(self) -> dict:
         feats = {c: {k: v for k, v in o.feats.items() if k != "image_diag"} for c, o in self.last_obs.items() if o.available}
         skew = self.sync.skew_stats()
+        now = time.time()
         return {
             "attempt_id": self.attempt_id,
             "active": self.active,
             "connected": self.connected,
             "side_source": self.side_source,
-            "fps": {c: round(b.fps(), 1) for c, b in self.buffers.items()},
+            "fps": {c: round(b.fps(now), 1) for c, b in self.buffers.items()},
             "skew": skew,
             "sync": {
                 "capture_hz": self.s.effective_capture_hz,
@@ -430,18 +484,36 @@ class AttemptProcessor:
                 # trung vị |ts_side - ts_main| của các cặp đã ghép (ms); None nếu chưa có cặp nào
                 "median_skew_ms": skew.get(SIDE, {}).get("median_abs_ms"),
             },
-            "kbps": self.kbps(),
-            "client_stats": {c: v for c, v in self.client_stats.items() if time.time() - v["ts"] < 30},
+            "kbps": {c: round(b.kbps(now), 1) for c, b in self.buffers.items()},
+            "net": self.net_status(now),
+            "client_stats": {c: v for c, v in self.client_stats.items() if now - v["ts"] < 30},
             "live": self.engine.live_status(),
             "risk": self.engine.risk_score(self.engine.alerts),
             "latency_ms": round(self.last_latency_ms, 1),
             "features": feats,
             "baseline": {"yaw": self.engine.ctx.base_yaw, "pitch": self.engine.ctx.base_pitch},
             **self.pause.info(),
-            "paused_total_s": round(self.pause.total_at(time.time()), 1),
-            "devices": self.devices.signals(time.time()),
+            "paused_total_s": round(self.pause.total_at(now), 1),
+            "devices": self.devices.signals(now),
             "audio": self.audio_status(),
         }
+
+    def net_status(self, now: float) -> dict[str, dict | None]:
+        """Chất lượng đường truyền mỗi camera cho giám thị: good | weak | lost; None nếu camera chưa từng nối."""
+        out: dict[str, dict | None] = {}
+        for c, b in self.buffers.items():
+            if self.devices.last_seen(c) is None:
+                out[c] = None
+                continue
+            delay = b.delay(now)
+            if delay is None or not self.devices.has_signal(c, now):
+                state = "lost"
+            elif delay > NET_WEAK_DELAY_S or b.fps(now) < NET_WEAK_FPS_RATIO * self.s.effective_capture_hz:
+                state = "weak"
+            else:
+                state = "good"
+            out[c] = {"state": state, "delay_ms": None if delay is None else round(delay * 1000)}
+        return out
 
     def _emit_status(self, now: float) -> None:
         if now - self._last_status_emit >= 1.0:

@@ -3,11 +3,12 @@
 Mỗi client tự ước lượng độ lệch đồng hồ với server bằng giao thức ping/pong kiểu NTP
 (xem `frontend/src/lib/clock.ts`) và gắn timestamp *đã quy về đồng hồ server* vào
 từng khung hình. Server ghép khung hình giữa các camera theo timestamp gần nhất trong
-một ngưỡng dung sai.
+một ngưỡng dung sai, chờ camera tới chậm trong giới hạn cho phép.
 """
 from __future__ import annotations
 
 import statistics
+import time
 from dataclasses import dataclass
 
 from .frames import Frame, RingBuffer
@@ -19,7 +20,7 @@ CAMERAS = (MAIN, SIDE)
 
 @dataclass
 class SyncedSet:
-    ts: float                         # timestamp tham chiếu (khung camera chính)
+    ts: float                         # timestamp tham chiếu (khung camera chính; mất webcam thì là camera phụ)
     frames: dict[str, Frame | None]   # camera -> khung (None nếu không ghép được)
     skew_ms: dict[str, float]         # độ lệch so với tham chiếu
 
@@ -41,43 +42,77 @@ def estimate_offset(samples: list[tuple[float, float, float]]) -> tuple[float, f
 
 
 class FrameSynchronizer:
-    """Ghép khung hình mới nhất của camera tham chiếu với khung gần nhất của các camera khác."""
+    """Chọn bộ khung kế tiếp để phân tích từ các camera có độ trễ mạng khác nhau.
 
-    def __init__(self, buffers: dict[str, RingBuffer], tolerance_s: float, ref: str = MAIN) -> None:
+    1. Mốc mới nhất mà MỌI camera đều đã có khung (lệch ≤ `tolerance_s`): dùng ngay.
+    2. Chưa có: khung của camera tới nhanh được giữ lại chờ camera tới chậm. Mức chờ theo chênh lệch độ trễ đo được,
+       trong [`wait_s`, `max_wait_s`]. Không chờ camera đã im lặng quá `stale_s`, chưa từng nối, hoặc đã gửi khung
+       mới hơn mốc đó (TCP giữ thứ tự nên khung của mốc đó đã bị bỏ ở phía gửi).
+    3. Hết chờ: phân tích khung đang có. Camera kia được ghép lỏng bằng khung gần nhất lệch ≤ `REUSE_S` (hai camera bỏ
+       các mốc khác nhau khi nghẽn; có thể dùng lại khung vừa dùng), hoặc khung chưa dùng cũ hơn ≤ `LOOSE_S`, nếu không
+       có thì là None (không biết). Không có khung webcam thì lấy camera phụ làm mốc để vẫn giám sát được.
+
+    `max_wait_s` phải đủ lớn: camera trễ hơn camera kia quá `max_wait_s + LOOSE_S` thì không bao giờ được ghép.
+    """
+
+    LOOSE_S = 1.0
+    REUSE_S = 0.4
+    WAIT_MARGIN_S = 0.2
+
+    def __init__(self, buffers: dict[str, RingBuffer], tolerance_s: float, ref: str = MAIN, *,
+                 wait_s: float = 0.5, max_wait_s: float = 6.0, stale_s: float = 2.0) -> None:
         self.buffers = buffers
         self.tolerance = tolerance_s
         self.ref = ref
-        self._last_ref_seq: int | None = None
+        self.wait_s, self.max_wait_s, self.stale_s = wait_s, max_wait_s, stale_s
+        self._last_ts = float("-inf")                                     # mốc của bộ khung gần nhất đã trả về
+        self._used: dict[str, float] = {c: float("-inf") for c in buffers}  # khung mới nhất đã dùng của mỗi camera
         self.skews: dict[str, list[float]] = {c: [] for c in buffers}
 
-    def latest(self, require_new: bool = True) -> SyncedSet | None:
-        ref_buf = self.buffers.get(self.ref)
-        ref = ref_buf.latest() if ref_buf else None
-        if ref is None:
-            # Không có camera chính: dùng camera bất kỳ còn khung để vẫn giám sát được.
-            for cam, buf in self.buffers.items():
-                f = buf.latest()
-                if f is not None:
-                    return SyncedSet(f.ts, {c: (f if c == cam else None) for c in self.buffers}, {})
-            return None
-        if require_new and ref.seq == self._last_ref_seq:
-            return None
-        self._last_ref_seq = ref.seq
-        frames: dict[str, Frame | None] = {self.ref: ref}
-        skew: dict[str, float] = {self.ref: 0.0}
-        for cam, buf in self.buffers.items():
-            if cam == self.ref:
+    def latest(self, now: float | None = None) -> SyncedSet | None:
+        """Bộ khung kế tiếp; None nếu chưa có gì mới hoặc còn đang chờ camera tới chậm."""
+        now = time.time() if now is None else now
+        floor = self._last_ts - self.tolerance
+        fresh = {c: b.after(max(floor, self._used[c])) for c, b in self.buffers.items()}
+        for f in reversed(fresh.get(self.ref, [])):
+            frames = {c: f if c == self.ref else b.nearest(f.ts, self.tolerance) for c, b in self.buffers.items()}
+            if all(frames.values()):
+                return self._take(f, frames)
+        for anchor in sorted(self.buffers, key=lambda c: c != self.ref):  # webcam trước
+            for f in reversed(fresh[anchor]):
+                frames = {c: f if c == anchor else b.nearest(f.ts, self.tolerance) for c, b in self.buffers.items()}
+                missing = [c for c, g in frames.items() if g is None]
+                if any(self._may_arrive(f, c, now) for c in missing):
+                    continue
+                for c in missing:
+                    late = [g for g in self.buffers[c].after(max(self._used[c], f.ts - self.LOOSE_S)) if g.ts <= f.ts]
+                    frames[c] = self.buffers[c].nearest(f.ts, self.REUSE_S) or (late[-1] if late else None)
+                return self._take(f, frames)
+        return None
+
+    def _may_arrive(self, f: Frame, cam: str, now: float) -> bool:
+        """Còn đáng chờ khung cùng mốc với `f` của camera `cam` không."""
+        g = self.buffers[cam].latest()
+        if g is None or g.ts > f.ts + self.tolerance or now - g.recv_ts > self.stale_s:
+            return False
+        behind = (g.recv_ts - g.ts) - (f.recv_ts - f.ts)
+        limit = min(self.max_wait_s, max(self.wait_s, behind + self.WAIT_MARGIN_S))
+        return now - f.recv_ts < limit
+
+    def _take(self, anchor: Frame, frames: dict[str, Frame | None]) -> SyncedSet:
+        skew: dict[str, float] = {}
+        for cam, f in frames.items():
+            if f is None:
                 continue
-            f = buf.nearest(ref.ts, self.tolerance)
-            frames[cam] = f
-            if f is not None:
-                s = (f.ts - ref.ts) * 1000.0
-                skew[cam] = s
+            self._used[cam] = max(self._used[cam], f.ts)
+            skew[cam] = (f.ts - anchor.ts) * 1000.0
+            if cam != self.ref and frames.get(self.ref) is not None:
                 hist = self.skews[cam]
-                hist.append(s)
+                hist.append((f.ts - frames[self.ref].ts) * 1000.0)
                 if len(hist) > 500:
                     del hist[:250]
-        return SyncedSet(ref.ts, frames, skew)
+        self._last_ts = max(self._last_ts, anchor.ts)  # mốc trả về không bao giờ lùi
+        return SyncedSet(self._last_ts, frames, skew)
 
     def at(self, ts: float) -> SyncedSet:
         """Ghép khung hình tại thời điểm bất kỳ (dùng khi phát lại offline)."""

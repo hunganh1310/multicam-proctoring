@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
 import { candidateSession } from '../../lib/candidateSession'
 import type { MicState } from '../../lib/mic'
+import { Notice } from '../../components/Notice'
 
 export interface AudioProfileInfo { noise_db: number; speech_db: number; loud_db?: number; speech_loud_db?: number; calibrated: boolean }
 
@@ -15,12 +16,12 @@ type Phase = 'idle' | 'silence' | 'saving' | 'done'
 
 /** Thanh mức âm thanh: −90 … 0 dBFS. */
 export function LevelBar({ db, marks }: { db: number; marks?: { db: number; color: string; title: string }[] }) {
-  const pct = (v: number) => `${Math.max(0, Math.min(100, ((v + 90) / 90) * 100))}%`
-  const color = db > -20 ? 'var(--danger)' : db > -45 ? '#e08a00' : '#1f9d55'
+  const ratio = (v: number) => Math.max(0, Math.min(1, (v + 90) / 90))
+  const color = db > -20 ? 'var(--red)' : db > -45 ? 'var(--yellow)' : 'var(--green)'
   return (
-    <div className="level-bar" title={`${db.toFixed(0)} dBFS`}>
-      <div className="level-fill" style={{ width: pct(db), background: color }} />
-      {marks?.map((m) => <div key={m.title} className="level-mark" title={m.title} style={{ left: pct(m.db), background: m.color }} />)}
+    <div className="level-bar" role="meter" aria-label="Mức âm thanh micro" aria-valuemin={-90} aria-valuemax={0} aria-valuenow={Math.round(Math.max(-90, Math.min(0, db)))} title={`${db.toFixed(0)} dBFS`}>
+      <div className="level-fill" style={{ transform: `scaleX(${ratio(db)})`, background: color }} />
+      {marks?.map((m) => <div key={m.title} className="level-mark" title={m.title} style={{ left: `${ratio(m.db) * 100}%`, background: m.color }} />)}
     </div>
   )
 }
@@ -114,40 +115,39 @@ export default function AudioCheck({ attemptId, profile, onSaved }: { attemptId:
 
   const calibrated = !!profile?.calibrated
   const marks = calibrated && profile ? [
-    { db: profile.noise_db, color: '#888', title: 'Nền' },
-    ...(profile.loud_db != null ? [{ db: profile.loud_db, color: 'var(--danger)', title: 'Ngưỡng ồn (tạm dừng)' }] : []),
+    { db: profile.noise_db, color: 'var(--border-strong)', title: 'Nền' },
+    ...(profile.loud_db != null ? [{ db: profile.loud_db, color: 'var(--red)', title: 'Ngưỡng ồn (tạm dừng)' }] : []),
   ] : undefined
 
   return (
     <div className="panel">
-      <h2>Micro {calibrated && <span className="badge ok">Đã hiệu chỉnh</span>}</h2>
+      <div className="panel-head"><h2>Micro</h2>{calibrated && <span className="badge ok">Đã hiệu chỉnh</span>}</div>
       {!state && <p className="muted">Đang mở micro…</p>}
       {state?.error && (
         <div>
           <p className="error">{state.error}</p>
-          <button className="small" onClick={() => void candidateSession.ensureMic()}>Thử mở lại micro</button>
+          <button className="small ghost" onClick={() => void candidateSession.ensureMic()}>Thử mở lại micro</button>
         </div>
       )}
       {state?.active && (
         <>
           <div className="row">
-            <span className="muted" style={{ minWidth: 70 }}>{db <= -99 ? '– dB' : `${db.toFixed(0)} dB`}</span>
+            <span className="muted num" style={{ minWidth: 52 }}>{db <= -99 ? '– dB' : `${db.toFixed(0)} dB`}</span>
             <div style={{ flex: 1 }}><LevelBar db={db} marks={marks} /></div>
           </div>
           <p className="muted" style={{ margin: '4px 0' }}>{state.label || 'Micro mặc định'}</p>
           {state.muted && <p className="error">Micro đang bị tắt tiếng hoặc không có tín hiệu. Bật lại micro (phím tắt tiếng, cài đặt âm thanh của máy).</p>}
-          {phase === 'silence' && <p className="info-box">Hãy <b>giữ yên lặng</b> trong {left} giây để đo tiếng ồn nền…</p>}
+          {phase === 'silence' && <p className="info-box num">Hãy <b>giữ yên lặng</b> trong {left} giây để đo tiếng ồn nền…</p>}
           {phase === 'saving' && <p className="muted">Đang lưu…</p>}
           <div className="row" style={{ marginTop: 8 }}>
-            <button onClick={run} disabled={phase !== 'idle' && phase !== 'done'}>
+            <button className={calibrated || phase === 'done' ? 'ghost' : undefined} onClick={run} disabled={phase !== 'idle' && phase !== 'done'}>
               {calibrated || phase === 'done' ? 'Hiệu chỉnh lại' : 'Hiệu chỉnh âm thanh'}
             </button>
-            {note && <span className="success">{note}</span>}
           </div>
         </>
       )}
-      {err && <p className="error">{err}</p>}
-      <p className="muted">Trong giờ thi bạn được đọc nhỏ câu hỏi. Tiếng ồn lớn sẽ tự động tạm dừng bài thi cho tới khi yên lặng trở lại.</p>
+      <Notice error={err} ok={note} />
+      <p className="muted" style={{ marginTop: 10 }}>Trong giờ thi bạn được đọc nhỏ câu hỏi. Tiếng ồn lớn sẽ tự động tạm dừng bài thi cho tới khi yên lặng trở lại.</p>
     </div>
   )
 }

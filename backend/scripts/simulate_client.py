@@ -17,7 +17,8 @@ là im lặng tổng hợp (không có tiếng thì server tự tạm dừng bà
 
 Chụp theo LƯỚI THỜI GIAN của server (giống frontend): mốc k·P với P = 1000/capture_hz ms
 (capture_hz lấy từ thông điệp `hello`, mặc định 5 Hz), hẹn giờ theo offset đồng hồ ước lượng.
-Nếu khung trước gửi chậm làm lỡ mốc -> bỏ cả mốc đó (không dồn) để 2 camera vẫn cùng pha.
+Nếu khung trước gửi chậm làm lỡ mốc -> bỏ cả mốc đó (không dồn) để 2 camera vẫn cùng pha. Như frontend, quá
+MAX_INFLIGHT khung chưa được server báo nhận (`ack`) thì cũng bỏ mốc. Thử mạng yếu: scripts/weak_network_proxy.py.
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ from app.audio.analysis import rms_dbfs  # noqa: E402
 from app.audio.buffer import SAMPLE_RATE, build_audio_packet  # noqa: E402
 from app.streaming.frames import build_packet  # noqa: E402
 
+MAX_INFLIGHT = 3    # số khung tối đa đang trên đường truyền (giống frontend/src/lib/streamer.ts)
 WS_ENDED = 4409     # server đóng camera vì bài thi đã nộp / bị giám thị dừng
 DEFAULT_SYNTH = "0-8:silence,8-11:loud,11-20:silence,20-26:speech,26-32:speech_loud,32-40:silence"
 
@@ -162,15 +164,19 @@ def ffmpeg_audio(video: str) -> np.ndarray | None:
     return np.frombuffer(out, "<i2").copy() if out else None
 
 
-def drain_messages(ws, label: str) -> None:
-    """In các thông điệp server gửi thí sinh (pause/resume/warning/terminated) mà không chặn."""
+def drain_messages(ws, label: str) -> int:
+    """In các thông điệp server gửi thí sinh (pause/resume/warning/terminated) mà không chặn. Trả về seq lớn nhất
+    server vừa báo nhận (-1 nếu không có)."""
+    acked = -1
     while True:
         try:
             m = ws.recv(timeout=0)
         except TimeoutError:
-            return
+            return acked
         if isinstance(m, str):
             d = json.loads(m)
+            if d.get("type") == "ack":
+                acked = max(acked, d["seq"])
             if d.get("type") in ("pause", "resume", "warning", "terminated"):
                 print(f"[{label}] <- {d}")
 
@@ -203,7 +209,7 @@ def _stream(ws, src: str, hz_override: float | None, stop: threading.Event, star
     print(f"[{label}] đã kết nối, lưới {hz:g} Hz (P={period * 1000:.0f} ms), offset {off * 1000:+.1f} ms")
     if start_delay > 0:
         time.sleep(start_delay)
-    t_start, seq, dropped = time.time(), 0, 0
+    t_start, seq, dropped, acked = time.time(), 0, 0, -1
     win_bytes, win_t0, last_stats = 0, time.time(), time.time()
     a_seq, a_last_k = 0, None
     n_per = int(round(SAMPLE_RATE * period))
@@ -224,9 +230,10 @@ def _stream(ws, src: str, hz_override: float | None, stop: threading.Event, star
                 ws.send(build_audio_packet(a_seq, ts_srv, pcm))
                 a_seq += 1
             a_last_k = k
-        drain_messages(ws, label)
+        acked = max(acked, drain_messages(ws, label))
         late = (time.time() + off) - nxt
-        if late > period / 2:      # lỡ mốc (khung trước gửi chậm) -> bỏ cả mốc
+        jammed = bool(hello.get("ack")) and seq - 1 - acked >= MAX_INFLIGHT
+        if late > period / 2 or jammed:      # lỡ mốc (khung trước gửi chậm) hoặc mạng nghẽn -> bỏ cả mốc
             dropped += 1
             continue
         t_cap = time.time()

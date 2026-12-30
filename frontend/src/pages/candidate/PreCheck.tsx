@@ -6,7 +6,9 @@ import { candidateSession } from '../../lib/candidateSession'
 import { snapshot, StreamerStats } from '../../lib/streamer'
 import PhoneQr from '../../components/PhoneQr'
 import UsbSideCamera from '../../components/UsbSideCamera'
+import { NetBadge } from '../../components/NetBadge'
 import { VideoView } from '../../components/VideoView'
+import { Notice } from '../../components/Notice'
 import Consent from './Consent'
 import Terminated from './Terminated'
 import AudioCheck, { AudioProfileInfo, useMic } from './AudioCheck'
@@ -139,18 +141,26 @@ export default function PreCheck() {
   const micOk = !!mic?.active && !mic.muted && !mic.error
   const audioProfile = profile ?? info?.audio_profile
   const calibrated = !!audioProfile?.calibrated
-  const ready = info?.verified && info?.cameras.main && sideOk && micOk && calibrated
+  const missing = [
+    !info.cameras.main && 'webcam', !info.verified && 'xác thực khuôn mặt', !sideOk && 'camera phụ',
+    !micOk ? 'micro' : !calibrated && 'hiệu chỉnh âm thanh',
+  ].filter(Boolean)
+  const steps: [string, boolean][] = [
+    ['Webcam', info.cameras.main], ['Xác thực khuôn mặt', info.verified],
+    ['Camera phụ' + (info.require_side_camera ? '' : ' (tùy chọn)'), info.cameras.side], ['Micro', micOk && calibrated],
+  ]
 
   return (
     <div>
-      <h1>{info?.exam_title} – Kiểm tra trước giờ thi</h1>
-      <div className="steps">
-        <span className="step done">Đồng ý ghi hình, thu âm</span>
-        <span className={'step ' + (info?.cameras.main ? 'done' : '')}>1. Webcam</span>
-        <span className={'step ' + (info?.verified ? 'done' : '')}>2. Xác thực khuôn mặt</span>
-        <span className={'step ' + (info?.cameras.side ? 'done' : '')}>3. Camera phụ{info?.require_side_camera === false ? ' (tùy chọn)' : ''}</span>
-        <span className={'step ' + (micOk && calibrated ? 'done' : '')}>4. Micro</span>
-      </div>
+      <p className="muted" style={{ margin: 0 }}>{info.exam_title}</p>
+      <h1>Kiểm tra trước giờ thi</h1>
+      <ol className="steps">
+        {steps.map(([name, done], i) => (
+          <li key={i} className={done ? 'done' : undefined}>
+            <span className="mark" aria-hidden="true">{done ? '✓' : i + 1}</span>{name}{done && <span className="sr-only"> (đã xong)</span>}
+          </li>
+        ))}
+      </ol>
       <div className="grid grid-2">
         <div className="panel">
           <h2>Webcam chính diện</h2>
@@ -161,18 +171,20 @@ export default function PreCheck() {
                 {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || d.deviceId.slice(0, 8)}</option>)}
               </select>
             )}
-            <span className="muted">{stats ? `${stats.connected ? 'Đã kết nối' : 'Đang kết nối…'} · ${stats.fps} fps · chất lượng ${stats.tier} · ${stats.kbps} kbps · lệch đồng hồ ${stats.offsetMs} ms · RTT ${stats.rttMs} ms` : ''}</span>
+            {stats && (stats.connected
+              ? <NetBadge net={stats.net} title={`${stats.fps} fps · ${stats.tier} · ${stats.kbps} kbps · RTT ${stats.rttMs} ms`} />
+              : <span className="muted">Đang kết nối…</span>)}
           </div>
           <div className="row" style={{ marginTop: 12 }}>
-            <button onClick={verify} disabled={busy || !stream}>Chụp & xác thực khuôn mặt</button>
-            {info?.verified && <span className="badge ok">Đã xác thực</span>}
+            <button className={info.verified ? 'ghost' : undefined} onClick={verify} disabled={busy || !stream}>{info.verified ? 'Xác thực lại' : 'Chụp và xác thực khuôn mặt'}</button>
+            {info.verified && <span className="badge ok">Đã xác thực</span>}
           </div>
-          <p className="muted">Ngồi chính diện, đủ sáng, không đeo khẩu trang/kính râm.</p>
-          {msg && <p className="success">{msg}</p>}
+          <p className="muted" style={{ marginTop: 10 }}>Ngồi chính diện, đủ sáng, không đeo khẩu trang/kính râm.</p>
+          <Notice ok={msg} />
         </div>
         <div className="panel">
           <h2>Camera phụ</h2>
-          <div className="row" role="radiogroup" aria-label="Loại camera phụ">
+          <div className="row" role="radiogroup" aria-label="Loại camera phụ" style={{ gap: 4, marginBottom: 8 }}>
             <label className="option"><input type="radio" name="side-source" checked={source === 'phone'} onChange={() => changeSource('phone')} /> Điện thoại (quét QR)</label>
             <label className="option"><input type="radio" name="side-source" checked={source === 'usb'} onChange={() => changeSource('usb')} /> Webcam USB cắm vào máy tính</label>
           </div>
@@ -185,12 +197,13 @@ export default function PreCheck() {
         </div>
       </div>
       <AudioCheck attemptId={attemptId} profile={audioProfile} onSaved={setProfile} />
-      {err && <p className="error">{err}</p>}
+      <Notice error={err} />
       <div className="panel row">
-        <span>Thời gian làm bài: <b>{info?.duration_min} phút</b>. Khi bắt đầu, bài thi chuyển sang chế độ toàn màn hình; rời tab sẽ bị ghi nhận.
-          {!micOk && <> <b>Cần micro hoạt động để bắt đầu.</b></>}{micOk && !calibrated && <> <b>Hãy hiệu chỉnh âm thanh trước.</b></>}</span>
-        <span className="spacer" />
-        <button onClick={start} disabled={!ready || busy}>{info?.status === 'in_progress' ? 'Quay lại bài thi' : 'Bắt đầu làm bài'}</button>
+        <div style={{ flex: '1 1 320px' }}>
+          Thời gian làm bài: <b>{info.duration_min} phút</b>. Khi bắt đầu, bài thi chuyển sang chế độ toàn màn hình; rời tab sẽ bị ghi nhận.
+          <div className="muted" aria-live="polite">{missing.length ? `Còn thiếu: ${missing.join(', ')}.` : 'Mọi thứ đã sẵn sàng.'}</div>
+        </div>
+        <button onClick={start} disabled={missing.length > 0 || busy}>{info?.status === 'in_progress' ? 'Quay lại bài thi' : 'Bắt đầu làm bài'}</button>
       </div>
     </div>
   )

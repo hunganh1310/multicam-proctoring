@@ -1,4 +1,6 @@
 """Test API (không chạy lifespan -> không nạp mô hình CV). DB nằm trong thư mục tạm (conftest)."""
+import asyncio
+import json
 import os
 import plistlib
 import time
@@ -13,7 +15,7 @@ from app.auth import hash_password
 from app.config import Settings, get_settings
 from app.db import SessionLocal, init_db, migrate
 from app.main import app
-from app.models import Attempt, Event, Exam, ExamCandidate, Role, User
+from app.models import Answer, Attempt, AttemptStatus, Event, Exam, ExamCandidate, Question, Role, User, utcnow
 from app.ratelimit import LoginLimiter
 from app.retention import purge_old_evidence
 
@@ -427,8 +429,11 @@ def test_submit_persists_score(client, monkeypatch):
 
     monkeypatch.setattr(service, "loop", None)  # test trước đã đóng event loop -> không phát WS
     hp = login(client, "t_proctor")
-    qs = [{"text": f"Câu {i}", "options": ["a", "b"], "correct_index": 1} for i in range(4)]
-    qids = [q["id"] for q in client.put(f"/api/exams/{exam_id()}/questions", json=qs, headers=hp).json()]
+    with SessionLocal() as db:  # ghi thẳng CSDL: ca thi dùng chung đã có lượt thi nên API không cho đổi câu hỏi nữa
+        e = db.get(Exam, exam_id())
+        e.questions = [Question(order=i, text=f"Câu {i}", options=["a", "b"], correct_index=1) for i in range(4)]
+        db.commit()
+        qids = [q.id for q in e.questions]
     aid = _in_progress_attempt("t_cand_score")
     h = login(client, "t_cand_score")
     for qid, choice in zip(qids, (1, 1, 1, 0), strict=True):  # đúng 3/4
@@ -515,6 +520,9 @@ def test_candidate_list_counts(client):
         r = client.put(f"/api/candidates/{a['id']}", json={"full_name": "Nguyễn A"}, headers=hp)
         assert r.json() == ra
     finally:
+        with SessionLocal() as db:  # ca đang có người làm bài thì không xoá được
+            db.query(Attempt).filter(Attempt.exam_id.in_(exam_ids)).update({"status": AttemptStatus.submitted})
+            db.commit()
         for eid in exam_ids:
             assert client.delete(f"/api/exams/{eid}", headers=hp).status_code == 200
         for c in (a, b):
@@ -943,7 +951,8 @@ def test_proctor_pause_and_resume(client, monkeypatch, with_processor):
     from app.streaming.service import service
 
     monkeypatch.setattr(service, "loop", None)
-    monkeypatch.setattr(service.s, "device_lost_pause_s", 600.0)  # không để mất camera chen vào
+    monkeypatch.setattr(service.s, "device_lost_pause_s", 600.0)
+    monkeypatch.setattr(service.s, "network_lost_pause_s", 600.0)  # không để mất camera chen vào
     name = f"hold_{'proc' if with_processor else 'db'}"
     hp = login(client, "t_proctor")
     eid, uid, aid = _exam_with_attempt(client, hp, name)
@@ -998,6 +1007,7 @@ def test_pause_reason_survives_restart(client, monkeypatch):
 
     monkeypatch.setattr(service, "loop", None)
     monkeypatch.setattr(service.s, "device_lost_pause_s", 600.0)
+    monkeypatch.setattr(service.s, "network_lost_pause_s", 600.0)
     hp = login(client, "t_proctor")
     held = _exam_with_attempt(client, hp, "boot_held")
     running = _exam_with_attempt(client, hp, "boot_run")
@@ -1030,6 +1040,7 @@ def test_ws_pause_messages_and_side_reconnect_while_paused(client, monkeypatch):
     from app.streaming.service import service
 
     monkeypatch.setattr(service.s, "device_lost_pause_s", 600.0)
+    monkeypatch.setattr(service.s, "network_lost_pause_s", 600.0)
     hp = login(client, "t_proctor")
     eid, uid, aid = _exam_with_attempt(client, hp, "hold_ws")
     h = _auth(client, "hold_ws")
@@ -1083,3 +1094,191 @@ def test_submit_closes_side_camera(client):
     finally:
         service.loop = None
         _cleanup(client, hp, eid, uid, aid)
+
+
+def test_main_camera_reconnect_replaces_half_open_connection(client):
+    """Rớt mạng: thí sinh nối lại trước khi server biết kết nối cũ đã chết. Kết nối cũ đóng sau không được làm mất webcam."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.streaming.frames import build_packet
+    from app.streaming.service import service
+
+    hp = login(client, "t_proctor")
+    eid, uid, aid = _exam_with_attempt(client, hp, "half_open")
+    url = f"/ws/cam/{aid}/main?token={_auth(client, 'half_open')['Authorization'].split()[1]}"
+    try:
+        with client, client.websocket_connect(url) as old:
+            assert old.receive_json()["ack"] is True
+            old.send_bytes(build_packet(7, time.time(), b"x"))
+            assert old.receive_json() == {"type": "ack", "seq": 7}
+            with client.websocket_connect(url) as new:
+                assert new.receive_json()["type"] == "hello"
+                with pytest.raises(WebSocketDisconnect) as e:
+                    old.receive_json()
+                assert e.value.code == 4410
+                time.sleep(0.1)
+                p = service.find_processor(aid)
+                assert p.connected["main"] is True and len(service.candidates[aid]) == 1
+                new.send_text('{"type":"camera_ended"}')
+                new.send_bytes(b"bad")
+                new.send_text('{"type":"ping","t0":1}')
+                assert new.receive_json()["type"] == "pong"
+                assert "main" in p.devices._fault
+    finally:
+        service.loop = None
+        _cleanup(client, hp, eid, uid, aid)
+
+
+def test_proctor_gets_status_only_for_subscribed_attempts(client):
+    from app.streaming.service import service
+
+    hp = login(client, "t_proctor")
+    tok = hp["Authorization"].split()[1]
+    full = {"type": "status", "attempt_id": 1, "exam_id": 9, "net": {}, "features": {"x": 1}}
+    try:
+        with client, client.websocket_connect(f"/ws/proctor?token={tok}") as grid, \
+                client.websocket_connect(f"/ws/proctor?token={tok}") as detail:
+            grid.send_json({"type": "subscribe", "attempts": [1, 2], "full_rate": [], "ack": True})
+            detail.send_json({"type": "subscribe", "attempts": [1], "full_rate": [1]})
+            for c in (grid, detail):
+                c.send_json({"type": "ping"})
+                assert c.receive_json()["type"] == "pong"
+            for m in (full, {**full, "attempt_id": 2}, {"type": "alert", "attempt_id": 3}):
+                service.emit(m["attempt_id"], 9, dict(m))
+            got = [grid.receive_json() for _ in range(3)]
+            assert [(m["type"], m["attempt_id"]) for m in got] == [("status", 1), ("status", 2), ("alert", 3)]
+            assert "features" not in got[0] and "net" in got[0]      # lưới chỉ nhận phần cần hiển thị
+            assert detail.receive_json() == full and detail.receive_json()["type"] == "alert"
+            grid.send_json({"type": "subscribe", "attempts": [1], "full_rate": []})   # giao diện cũ: không báo nhận
+            grid.send_json({"type": "ping"})
+            assert grid.receive_json()["type"] == "pong"
+            service.emit(1, 9, dict(full))
+            assert grid.receive_json() == full
+    finally:
+        service.loop = None
+
+
+def test_exam_events_newest_first_without_dismissed(client):
+    from app.db import SessionLocal
+    from app.models import Attempt, Event
+
+    aid = _in_progress_attempt("t_evlist")
+    with SessionLocal() as db:
+        eid = db.get(Attempt, aid).exam_id
+        evs = [Event(attempt_id=aid, type="PHONE", severity="high", start_ts=t, alert_ts=t,
+                     status="dismissed" if t == 3.0 else "open") for t in (9e9, 9e9 + 2, 3.0, 9e9 + 1)]
+        db.add_all(evs)
+        db.commit()
+        ids = [e.id for e in evs]
+    hp = login(client, "t_proctor")
+    try:
+        got = client.get(f"/api/exams/{eid}/events?limit=3", headers=hp).json()
+        assert [e["id"] for e in got] == [ids[1], ids[3], ids[0]] and got[0]["attempt_id"] == aid
+        assert ids[2] not in [e["id"] for e in client.get(f"/api/exams/{eid}/events?limit=500", headers=hp).json()]
+        assert client.get(f"/api/exams/{eid}/events", headers=login(client, "t_cand")).status_code == 403
+        assert client.get("/api/exams/999999/events", headers=hp).status_code == 404
+    finally:
+        with SessionLocal() as db:
+            db.query(Event).filter(Event.id.in_(ids)).delete()
+            db.commit()
+
+
+# ---------------------------------------------------------------- sửa / xoá ca thi khi đã có lượt thi
+@pytest.fixture
+def exam_with_attempt(client, monkeypatch):
+    """Ca thi riêng có 2 câu hỏi và một thí sinh đã mở lượt thi: (id ca thi, id lượt thi, header giám thị, header thí sinh)."""
+    from app.streaming.service import service
+
+    monkeypatch.setattr(service, "loop", None)
+    hp = login(client, "t_proctor")
+    uid = _new_candidate(client, hp, "exam_edit")["id"]
+    eid = client.post("/api/exams", json={"title": "Sửa ca", "require_side_camera": False}, headers=hp).json()["id"]
+    assert client.put(f"/api/exams/{eid}/questions", json=QS, headers=hp).status_code == 200
+    client.put(f"/api/exams/{eid}/candidates", json=[uid], headers=hp)
+    h = _auth(client, "exam_edit")
+    aid = client.post(f"/api/me/exams/{eid}/attempt", headers=h).json()["attempt_id"]
+    yield eid, aid, hp, h
+    _set_status(aid, AttemptStatus.checking)
+    client.delete(f"/api/exams/{eid}", headers=hp)
+    assert client.delete(f"/api/candidates/{uid}", headers=hp).status_code == 200
+
+
+QS = [{"text": f"Câu {i}", "options": ["a", "b"], "correct_index": 0} for i in range(2)]
+
+
+def _set_status(aid, status):
+    with SessionLocal() as db:
+        a = db.get(Attempt, aid)
+        if a:
+            a.status, a.started_at = status, utcnow()
+            db.commit()
+
+
+def test_questions_locked_once_someone_started(client, exam_with_attempt):
+    """Lưu lại câu hỏi giữa giờ thi từng xoá sạch đáp án của mọi thí sinh."""
+    eid, aid, hp, h = exam_with_attempt
+    url = f"/api/exams/{eid}/questions"
+    changed = [{**QS[0], "text": "Câu đã sửa"}, QS[1]]
+    assert client.put(url, json=changed, headers=hp).status_code == 200    # chưa ai bắt đầu: vẫn sửa được
+    qid = client.put(url, json=QS, headers=hp).json()[0]["id"]
+    for status in (AttemptStatus.in_progress, AttemptStatus.submitted):
+        _set_status(aid, AttemptStatus.in_progress)
+        assert client.put(f"/api/attempts/{aid}/answers", json={"question_id": qid, "choice": 1}, headers=h).status_code == 200
+        _set_status(aid, status)
+        r = client.put(url, json=changed, headers=hp)
+        assert r.status_code == 409 and "đã có thí sinh làm bài" in r.json()["detail"]
+        assert client.post(f"{url}/import", files={"file": ("q.json", json.dumps(QS))}, headers=hp).status_code == 409
+        r = client.put(url, json=QS, headers=hp)                            # bấm lưu mà không đổi gì
+        assert r.status_code == 200 and r.json()[0]["id"] == qid
+        with SessionLocal() as db:
+            assert [(x.question_id, x.choice) for x in db.query(Answer).filter_by(attempt_id=aid)] == [(qid, 1)]
+
+
+def test_delete_exam_blocked_while_in_progress(client, exam_with_attempt):
+    eid, aid, hp, _ = exam_with_attempt
+    _set_status(aid, AttemptStatus.in_progress)
+    assert client.delete(f"/api/exams/{eid}", headers=hp).status_code == 409
+    with SessionLocal() as db:
+        assert db.get(Attempt, aid) is not None
+
+
+def test_deleted_exam_leaves_nothing_for_reused_attempt_id(client, exam_with_attempt):
+    """SQLite cấp lại id lượt thi: lượt mới từng dùng tiếp bộ xử lý (khuôn mặt tham chiếu) của thí sinh cũ."""
+    from app.streaming.service import service
+
+    eid, aid, hp, h = exam_with_attempt
+    s = get_settings()
+    old = service.find_processor(aid)
+    old.ref_embedding = "khuôn mặt cũ"
+    ev = s.evidence_dir / f"attempt_{aid}" / "a.jpg"
+    ev.write_bytes(b"x")
+    assert client.delete(f"/api/exams/{eid}", headers=hp).status_code == 200
+    assert service.find_processor(aid) is None and old._stop.is_set()
+    assert not ev.parent.exists()
+
+    uid = client.get("/api/auth/me", headers=h).json()["id"]
+    eid2 = client.post("/api/exams", json={"title": "Ca mới"}, headers=hp).json()["id"]
+    client.put(f"/api/exams/{eid2}/candidates", json=[uid], headers=hp)
+    new = client.post(f"/api/me/exams/{eid2}/attempt", headers=h).json()["attempt_id"]
+    try:
+        assert new == aid                                                    # đúng tình huống id bị dùng lại
+        assert service.find_processor(new) is not old and service.find_processor(new).ref_embedding is None
+    finally:
+        client.delete(f"/api/exams/{eid2}", headers=hp)
+
+
+# ---------------------------------------------------------------- xác thực khuôn mặt không chặn event loop
+def test_face_endpoints_never_block_event_loop(client, exam_with_attempt, monkeypatch):
+    from app.routers import candidate, common, proctor
+    from app.streaming.service import service
+
+    # Endpoint `async def` mà gọi mô hình thì đứng cả server; `def` được FastAPI chạy ở luồng riêng
+    assert not any(asyncio.iscoroutinefunction(f) for f in (candidate.verify_face, proctor.upload_photo, common.read_image))
+    _, aid, _, h = exam_with_attempt
+    monkeypatch.setattr(service, "analyzer", None)
+    monkeypatch.setattr(service, "analyzer_error", None)
+    service.analyzer_ready.clear()
+    t0 = time.perf_counter()
+    r = client.post(f"/api/attempts/{aid}/verify-face", files={"file": ("a.jpg", b"x")}, headers=h)
+    assert r.status_code == 503 and r.headers["Retry-After"] and "khởi động" in r.json()["detail"]
+    assert time.perf_counter() - t0 < 5                                      # trước đây chờ tới 60 s

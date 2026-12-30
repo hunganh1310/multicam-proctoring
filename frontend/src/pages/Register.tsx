@@ -1,25 +1,33 @@
 // Thí sinh tự đăng ký tài khoản (giám thị do quản trị tạo). Đăng ký xong được đăng nhập luôn.
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { canAutoFocus, Field } from '../components/Field'
+import { Notice } from '../components/Notice'
 import { api, ApiError, setSession, User } from '../lib/api'
 import { cleanUsername, fullNameProblem, passwordProblem, usernameProblem } from '../lib/candidateRules'
 
 export default function Register() {
   const nav = useNavigate()
   const [f, setF] = useState({ full_name: '', username: '', password: '', password2: '' })
+  const [tries, setTries] = useState(0) // đã bấm đăng ký ít nhất một lần thì mới hiện lỗi từng ô
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setF({ ...f, [k]: k === 'username' ? cleanUsername(e.target.value) : e.target.value })
 
-  const problem =
-    fullNameProblem(f.full_name) || usernameProblem(f.username) || passwordProblem(f.password) ||
-    (f.password !== f.password2 ? 'Mật khẩu nhập lại không khớp' : '')
+  const problems = {
+    full_name: fullNameProblem(f.full_name), username: usernameProblem(f.username), password: passwordProblem(f.password),
+    password2: f.password !== f.password2 ? 'Mật khẩu nhập lại không khớp' : '',
+  }
+  const show = tries > 0 ? problems : undefined
+  useEffect(() => { if (tries) formRef.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus() }, [tries])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (problem) { setErr(problem); return }
-    setBusy(true); setErr('')
+    setTries((n) => n + 1); setErr('')
+    if (Object.values(problems).some(Boolean)) return
+    setBusy(true)
     try {
       const r = await api<{ token: string; user: User }>('/api/auth/register', {
         method: 'POST', json: { full_name: f.full_name.trim(), username: f.username, password: f.password },
@@ -34,22 +42,28 @@ export default function Register() {
   }
 
   return (
-    <div className="container" style={{ maxWidth: 420, paddingTop: '10vh' }}>
-      <div className="panel">
-        <h1>Đăng ký tài khoản thí sinh</h1>
+    <main className="auth">
+      <div>
+        <h1>Đăng ký thí sinh</h1>
         <p className="muted">Sau khi đăng ký, giám thị cần thêm bạn vào ca thi thì bạn mới thấy bài thi.</p>
-        <form onSubmit={submit}>
-          <div className="field"><label>Họ và tên</label><input value={f.full_name} onChange={set('full_name')} autoFocus autoComplete="name" /></div>
-          <div className="field"><label>Tên đăng nhập</label>
-            <input value={f.username} onChange={set('username')} autoComplete="username" placeholder="vd. nguyenvana" spellCheck={false} />
-          </div>
-          <div className="field"><label>Mật khẩu</label><input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></div>
-          <div className="field"><label>Nhập lại mật khẩu</label><input type="password" value={f.password2} onChange={set('password2')} autoComplete="new-password" /></div>
-          {err && <p className="error">{err}</p>}
-          <button disabled={busy} style={{ width: '100%' }}>{busy ? 'Đang tạo tài khoản…' : 'Đăng ký'}</button>
+        <form ref={formRef} onSubmit={submit} noValidate>
+          <Field label="Họ và tên" error={show?.full_name}>
+            <input name="name" value={f.full_name} onChange={set('full_name')} autoFocus={canAutoFocus()} autoComplete="name" />
+          </Field>
+          <Field label="Tên đăng nhập" error={show?.username} hint="3–32 ký tự: chữ thường không dấu, số, dấu . _ -">
+            <input name="username" value={f.username} onChange={set('username')} autoComplete="username" autoCapitalize="none" placeholder="vd. nguyenvana…" spellCheck={false} />
+          </Field>
+          <Field label="Mật khẩu" error={show?.password} hint="Từ 6 ký tự">
+            <input name="new-password" type="password" value={f.password} onChange={set('password')} autoComplete="new-password" />
+          </Field>
+          <Field label="Nhập lại mật khẩu" error={show?.password2}>
+            <input name="new-password-2" type="password" value={f.password2} onChange={set('password2')} autoComplete="new-password" />
+          </Field>
+          <Notice error={err} />
+          <button className="wide" disabled={busy}>{busy ? 'Đang tạo tài khoản…' : 'Đăng ký'}</button>
         </form>
-        <p className="muted" style={{ marginTop: 12, textAlign: 'center' }}>Đã có tài khoản? <Link to="/login">Đăng nhập</Link></p>
+        <p className="muted" style={{ marginTop: 16 }}>Đã có tài khoản? <Link to="/login">Đăng nhập</Link></p>
       </div>
-    </div>
+    </main>
   )
 }

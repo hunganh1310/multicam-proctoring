@@ -143,6 +143,8 @@ export function uploadBlob<T = any>(path: string, blob: Blob, name = 'image.jpg'
 export const evidenceUrl = (rel: string) => apiUrl(`/api/files/evidence/${rel}?token=${encodeURIComponent(token())}`)
 export const EVENT_LABELS: Record<string, string> = {
   ABSENT: 'Vắng mặt',
+  FACE_HIDDEN: 'Không thấy mặt thí sinh',
+  SIDE_NO_VIEW: 'Camera phụ không thấy thí sinh',
   MULTI_PERSON: 'Người thứ hai',
   PHONE: 'Điện thoại',
   BOOK: 'Sách/tài liệu',
@@ -175,5 +177,9 @@ export const CAMERA_LABELS: Record<string, string> = { main: 'webcam', side: 'ca
 /** Tên camera phụ theo nguồn đang dùng (`side_source` trong status); chưa biết → "Camera phụ". */
 export const sideLabel = (source?: string | null) => (source === 'usb' ? 'Webcam USB' : source === 'phone' ? 'Điện thoại' : 'Camera phụ')
 export const camLabel = (cams: string[]) => cams.map((c) => CAMERA_LABELS[c] ?? c).join(', ')
+
+const scoreFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
+/** Điểm bài thi theo cách viết tiếng Việt (8,5). */
+export const fmtScore = (n: number) => scoreFormat.format(n)
 
 export const fmtTime = (ts: number) => new Date(ts * 1000).toLocaleTimeString('vi-VN')

@@ -9,11 +9,11 @@ export default function PhoneQr({ url, children }: { url?: string; children?: Re
   }, [url])
   return (
     <div className="row">
-      {qr && <img src={qr} alt="QR" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} />}
+      {qr && <img src={qr} alt="Mã QR mở trang camera phụ trên điện thoại" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} />}
       <div style={{ flex: '1 1 200px' }}>
         {children}
         <p className="muted" style={{ wordBreak: 'break-all' }}>{url}</p>
-        {isIpHost(url) && <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn "Nâng cao → Tiếp tục".</p>}
+        {isIpHost(url) && <p className="muted">Lần đầu mở, trình duyệt điện thoại sẽ cảnh báo chứng chỉ tự ký – chọn “Nâng cao → Tiếp tục”.</p>}
       </div>
     </div>
   )

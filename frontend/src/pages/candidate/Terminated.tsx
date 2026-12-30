@@ -10,7 +10,7 @@ export default function Terminated({ reason }: { reason?: string | null }) {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
   }, [])
   return (
-    <div className="panel">
+    <div className="panel narrow">
       <h1>Bài thi đã bị giám thị dừng</h1>
       {reason && <p>Lý do: <b>{reason}</b></p>}
       <p>Bạn không thể làm tiếp bài thi này. Camera và micro đã được tắt. Nếu có thắc mắc, hãy liên hệ giám thị hoặc đơn vị tổ chức thi.</p>

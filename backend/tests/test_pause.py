@@ -9,10 +9,12 @@ from app.audio.buffer import AudioChunk
 from app.config import get_settings
 from app.db import migrate
 from app.models import Attempt
+from app.risk.engine import Alert
 from app.streaming.devices import DeviceWatch
 from app.streaming.frames import Frame
 from app.streaming.pause import PRIORITY, PauseState
 from app.streaming.processor import AttemptProcessor
+from app.streaming.sync import SyncedSet
 
 T0 = 1_800_000_000.0
 
@@ -125,9 +127,33 @@ def test_signals():
     assert w.signals(T0 + 2.5) == {"main": False, "side": True, "mic": False}
     w.seen("main", T0 + 3)
     w.seen("mic", T0 + 3)
-    w.dropped("main")                                        # WS đóng: báo mất ngay, cả micro
+    w.dropped("main", T0 + 3)                                # WS đóng: báo mất ngay, cả micro
     assert w.signals(T0 + 3) == {"main": False, "side": True, "mic": False}
     assert watch(seen=()).signals(T0)["side"] is False
+
+
+def test_network_loss_gets_longer_grace_than_device_fault():
+    def lost_after(prepare=lambda w: None, dev="main"):
+        w = DeviceWatch(True, 5.0, 2.0, T0, net_lost_s=15.0)
+        for d in ("main", "side", "mic"):
+            w.seen(d, T0)
+        prepare(w)
+        for t in range(1, 40):
+            for d in {"main", "side", "mic"} - {dev} - ({"mic"} if dev == "main" else set()):
+                w.seen(d, T0 + t)
+            if w.lost(T0 + t, T0):
+                return t
+    assert lost_after() == 16                                            # im lặng: coi là rớt mạng
+    assert lost_after(lambda w: w.dropped("main", T0)) == 16             # WS đứt không có gói đóng
+    assert lost_after(lambda w: w.dropped("main", T0, clean=True)) == 6  # rời trang
+    assert lost_after(lambda w: w.fault("side", T0), "side") == 6        # camera bị rút
+    assert lost_after(dev="mic") == 6                                    # webcam còn hình: không phải do mạng
+    w = DeviceWatch(False, 5.0, 2.0, T0, net_lost_s=15.0)
+    w.fault("main", T0)
+    w.seen("main", T0 + 3)                                               # có hình lại thì xoá lỗi thiết bị
+    assert w.lost(T0 + 10, T0) == []
+    w.dropped("main", T0 + 12, clean=True)                               # nghẽn 9 s rồi mới tải lại trang
+    assert w.lost(T0 + 16, T0) == [] and w.lost(T0 + 17.5, T0) == ["CAMERA_MAIN_LOST"]
 
 
 # ---------------------------------------------------------------- ghép trong AttemptProcessor
@@ -135,11 +161,12 @@ def test_signals():
 def rig(monkeypatch):
     """Bộ xử lý không chạy luồng nền; `rig.at(t, devices)` gửi gói mỗi 1 s tới T0 + t rồi kiểm tra thiết bị."""
     class Rig:
-        def __init__(self):
+        def __init__(self, net_lost_s=5.0):
             self.now, self.notes, self.emitted, self.saved = T0, [], [], []
             # chỉ thay đồng hồ trong processor, không đụng module time chung
             monkeypatch.setattr("app.streaming.processor.time", SimpleNamespace(time=lambda: self.now))
-            self.p = AttemptProcessor(515151, get_settings(), None, require_side=True, notify_candidate=self.notes.append,
+            s = get_settings().model_copy(update={"network_lost_pause_s": net_lost_s})
+            self.p = AttemptProcessor(515151, s, None, require_side=True, notify_candidate=self.notes.append,
                                       emit=self.emitted.append, persist_pause=self.saved.append)
             self.p.active = True
 
@@ -157,6 +184,7 @@ def rig(monkeypatch):
             return [(m["type"], m.get("reason") or m.get("by")) for m in self.notes]
 
     r = Rig()
+    r.make = Rig
     yield r
     r.p.stop()
 
@@ -222,3 +250,69 @@ def test_processor_inactive_or_stopped_never_pauses(rig):
     rig.p.stop()
     rig.at(90)
     assert not rig.p.pause.paused and rig.p.proctor_pause() is False and rig.notes == []
+
+
+def test_processor_camera_lost_event_needs_long_silence(rig):
+    """Mạng chập chờn vài giây không sinh sự kiện; im lặng quá 5 s thì ghi đúng một lần mỗi lần mất."""
+    r = rig.make(net_lost_s=600.0)
+    seen = []
+    r.p.persist_alert = lambda a, snap: seen.append(a.type) or len(seen)
+
+    def go(t, *devices):
+        while r.now < T0 + t:
+            r.at(r.now - T0 + 1, *devices)
+            r.p._check_lost(r.now)
+            r.p.process_audio(r.now)
+    go(10, *ALL)
+    r.p.set_connected("main", False)
+    go(14, "side")
+    r.p.set_connected("main", True)
+    go(20, *ALL)
+    assert seen == []
+    go(40, "side")
+    assert seen == ["CAMERA_LOST"]                                        # rớt cả mic: không báo thêm MIC_LOST
+    go(50, *ALL)
+    go(60, "side")
+    assert seen == ["CAMERA_LOST"] * 2
+    r.p.stop()
+
+
+# ---------------------------------------------------------------- mạng chập chờn
+def _camera_lost(rig):
+    return [m for m in rig.emitted if m["type"] == "alert" and m["event_type"] == "CAMERA_LOST"]
+
+
+@pytest.mark.parametrize("gap,n", [(1.0, 0), (4.8, 1)])
+def test_repeated_short_dropouts_leave_a_trace(rig, gap, n):
+    """Ngắt 4,8 s rồi lại nối thì không lần nào đủ 5 s, nhưng cộng lại quá nửa thời gian không nhìn thấy."""
+    last = T0
+    for k in range(1, 451):                                                # 90 s, mỗi vòng 0,2 s
+        rig.now = T0 + k * 0.2
+        rig.p.devices.seen("side", rig.now)
+        if rig.now - last >= gap - 1e-6 or k == 1:
+            rig.p.devices.seen("main", rig.now)
+            last = rig.now
+        rig.p._check_lost(rig.now)
+    assert len(_camera_lost(rig)) == n
+
+
+def test_alert_snapshot_uses_analyzed_frames(rig):
+    """Camera phụ được ghép lỏng: ảnh bằng chứng phải có đủ hai góc như lúc phân tích."""
+    got = []
+    rig.p.evidence = SimpleNamespace(snapshot=lambda name, frames, *a: got.append(frames),
+                                     schedule_clip=lambda *a, **k: None)
+    main, side = Frame("main", 1, T0, T0, b"m"), Frame("side", 1, T0 - 0.8, T0, b"s")
+    rig.p.step(T0 + 0.1, SyncedSet(T0, {"main": main, "side": side}, {}))
+    rig.p._on_alert(Alert("PHONE", "high", T0 - 2, T0, tier="multi"))
+    assert got == [{"main": main, "side": side}]
+
+
+def test_camera_too_late_to_pair_is_reported_once(rig):
+    """Webcam vẫn gửi nhưng hình trễ quá giới hạn chờ ghép: không được im lặng bỏ qua."""
+    for k in range(1, 151):                                                # 30 s
+        rig.now = T0 + k * 0.2
+        rig.p.devices.seen("main", rig.now)
+        rig.p.devices.seen("side", rig.now)
+        side = Frame("side", k, rig.now, rig.now, b"")
+        rig.p.step(rig.now, SyncedSet(rig.now, {"main": None, "side": side}, {}))
+    assert [m["cameras"] for m in _camera_lost(rig)] == [["main"]]

@@ -112,13 +112,13 @@ export default function PhoneCam() {
 
   if (ended) {
     return (
-      <div className="phone-page">
-        <b>Camera phụ – lượt thi #{attemptId}</b>
+      <main className="phone-page">
+        <h1>Camera phụ</h1>
         {ended === 4409 ? (
-          <div style={{ fontSize: 15 }}>Bài thi đã kết thúc. Camera điện thoại đã dừng, bạn có thể đóng trang này.</div>
+          <p>Bài thi đã kết thúc. Camera điện thoại đã dừng, bạn có thể đóng trang này.</p>
         ) : ended === 4410 ? (
           <>
-            <div style={{ fontSize: 15 }}>Camera phụ đã được chuyển sang thiết bị khác (webcam USB hoặc điện thoại khác). Trang này đã ngừng gửi hình.</div>
+            <p>Camera phụ đã được chuyển sang thiết bị khác (webcam USB hoặc điện thoại khác). Trang này đã ngừng gửi hình.</p>
             <button onClick={() => window.location.reload()}>Dùng lại điện thoại này làm camera phụ</button>
           </>
         ) : ended === 4401 ? (
@@ -126,30 +126,37 @@ export default function PhoneCam() {
         ) : (
           <div className="error">Liên kết camera không hợp lệ cho lượt thi này. Hãy quét lại mã QR trên máy tính.</div>
         )}
-      </div>
+        <p className="muted">Lượt thi #{attemptId}</p>
+      </main>
     )
   }
 
   return (
-    <div className="phone-page">
-      <b>Camera phụ – lượt thi #{attemptId}</b>
-      {hiddenNote && (
-        <div className="phone-warn" onClick={() => setHiddenNote('')}>{hiddenNote} <u>Đã hiểu</u></div>
-      )}
-      <video ref={videoRef} muted playsInline autoPlay />
-      <div style={{ fontSize: 13 }}>
-        <span className={'dot ' + (stats?.connected ? 'on' : 'wait')} />
-        {stats?.connected ? 'Đang gửi hình' : 'Đang kết nối…'} · {stats?.fps ?? 0} fps · {stats?.tier ?? ''} · {stats?.kbps ?? 0} kbps · lệch đồng hồ {stats?.offsetMs ?? 0} ms
+    <main className="phone-page">
+      <div className="row">
+        <h1>Camera phụ</h1>
+        <span className="spacer" />
+        <span className="muted">Lượt thi #{attemptId}</span>
       </div>
-      <div style={{ fontSize: 15 }}>{SIDE_PLACEMENT}</div>
+      <div role="alert">
+        {hiddenNote && (
+          <div className="phone-warn">{hiddenNote}<button className="ghost small" onClick={() => setHiddenNote('')}>Đã hiểu</button></div>
+        )}
+      </div>
+      <video ref={videoRef} aria-label="Hình từ camera điện thoại" muted playsInline autoPlay />
+      <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }} aria-live="polite">
+        <span className={'dot ' + (stats?.connected ? 'on' : 'wait')} aria-hidden="true" />
+        {!stats?.connected ? 'Đang kết nối…' : stats.net === 'weak' ? 'Đang gửi hình, mạng yếu: hãy lại gần bộ phát Wi-Fi hoặc chuyển sang 4G' : 'Đang gửi hình'}
+      </div>
+      <p>{SIDE_PLACEMENT}</p>
       <div>
         <button className="ghost" onClick={() => setFacing(facing === 'environment' ? 'user' : 'environment')}>Đổi camera</button>
       </div>
-      {(err || stats?.lastError) && <div className="error">{err || stats?.lastError}</div>}
-      <div style={{ fontSize: 12, opacity: 0.7 }}>
+      <div role="alert">{(err || stats?.lastError) && <div className="error">{err || stats?.lastError}</div>}</div>
+      <p className="muted">
         Giữ trang này luôn mở trên màn hình, cắm sạc điện thoại và không chuyển sang ứng dụng khác trong suốt buổi thi.
-        {wakeOk === false && ' Trình duyệt này không tự giữ màn hình sáng được: hãy tắt "Tự động khoá" trong cài đặt màn hình của điện thoại.'}
-      </div>
-    </div>
+        {wakeOk === false && ' Trình duyệt này không tự giữ màn hình sáng được: hãy tắt “Tự động khoá” trong cài đặt màn hình của điện thoại.'}
+      </p>
+    </main>
   )
 }

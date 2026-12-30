@@ -15,9 +15,22 @@ from ..streaming.pause import PauseState
 from ..streaming.service import service
 
 
-async def read_image(file: UploadFile) -> np.ndarray:
-    data = await file.read()
-    if len(data) > 8 * 1024 * 1024:
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+def face_analyzer():
+    """Bộ nhận diện khuôn mặt; 503 ngay khi mô hình chưa nạp xong (không giữ request để chờ)."""
+    if service.analyzer is None:
+        if service.analyzer_error:
+            raise HTTPException(503, f"Không nạp được mô hình nhận diện: {service.analyzer_error}")
+        raise HTTPException(503, "Hệ thống đang khởi động, hãy thử lại sau ít giây", headers={"Retry-After": "5"})
+    return service.analyzer.face
+
+
+def read_image(file: UploadFile) -> np.ndarray:
+    """Đọc và giải mã ảnh tải lên. Chỉ gọi từ endpoint `def` (chạy ở luồng riêng), không gọi trên event loop."""
+    data = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "Ảnh quá lớn")
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:

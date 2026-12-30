@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, ApiError } from '../../lib/api'
+import { api, ApiError, fmtScore } from '../../lib/api'
 import { cameraErrorMessage, listCameras, loadCameraPrefs } from '../../lib/cameraPrefs'
 import { candidateSession } from '../../lib/candidateSession'
 import { Devices, PauseLive, pauseReasons } from '../../lib/pause'
 import { useSideCamera } from '../../components/UsbSideCamera'
 import { VideoView } from '../../components/VideoView'
+import { useConfirm } from '../../components/ConfirmDialog'
+import { Notice } from '../../components/Notice'
 import { LevelBar, useMic } from './AudioCheck'
 import PauseOverlay, { PauseInfo } from './PauseOverlay'
 import Terminated from './Terminated'
@@ -16,7 +18,8 @@ interface Info extends PauseLive { status: string; remaining_s: number; phone_ur
 const FAST_POLL_MS = 4000 // hỏi `info` khi đang dừng hoặc mất kết nối
 const INFO_TIMEOUT_MS = 8000
 
-export default function ExamRoom() {
+/** `onActive`: đang làm bài hoặc đang tạm dừng, chưa nộp và chưa bị dừng hẳn → App ẩn các lối rời trang trên thanh đầu trang. */
+export default function ExamRoom({ onActive }: { onActive: (active: boolean) => void }) {
   const { id } = useParams()
   const attemptId = Number(id)
   const nav = useNavigate()
@@ -49,10 +52,14 @@ export default function ExamRoom() {
   const infoRequest = useRef<Promise<Info | null> | null>(null)
   const { state: mic, db } = useMic()
   const side = useSideCamera()
+  const [submitting, setSubmitting] = useState(false)
+  const { ask, dismiss, dialog } = useConfirm()
 
   const offline = netDown && wsUp === false // mất hẳn mạng: server cũng sẽ tự tạm dừng vì không còn hình
   const frozen = useRef(false)
   frozen.current = !!paused || offline
+  // Bị dừng thì hộp hỏi nộp bài nhường chỗ ngay cho lớp phủ (xem chỗ vẽ `dialog`), coi như bấm Làm tiếp
+  useEffect(() => { if (paused || offline) dismiss() }, [paused, offline, dismiss])
 
   // Các hàm dưới đây chỉ dùng ref, setter và attemptId nên effect giữ bản của lần render nào cũng như nhau.
   function setPaused(p: PauseInfo | null) { pausedRef.current = p; setPausedState(p) }
@@ -210,6 +217,12 @@ export default function ExamRoom() {
 
   // Đang dừng hoặc mất kết nối: có thể không nhận được tin pause/resume qua WS → hỏi server liên tục
   const over = !!result || !!terminated
+  const working = !over && (qs.length > 0 || !!paused || offline) // tải lại trang lúc đang dừng thì chưa có đề nhưng vẫn là đang thi
+  useEffect(() => {
+    onActive(working)
+    return () => onActive(false)
+  }, [working, onActive])
+
   const fastPoll = !over && (!!paused || netDown || wsUp === false)
   useEffect(() => {
     if (!fastPoll) return
@@ -255,9 +268,17 @@ export default function ExamRoom() {
 
   async function submit(auto = false) {
     if (submitted.current) return
-    if (!auto && !confirm('Nộp bài? Bạn sẽ không thể sửa đáp án.')) return
-    if (submitted.current) return // bị dừng thi trong lúc hộp xác nhận đang mở
+    if (!auto) {
+      const left = qs.length - Object.values(answers).filter((v) => v != null).length
+      const yes = await ask({
+        title: 'Nộp bài?', confirm: 'Nộp bài', cancel: 'Làm tiếp',
+        body: `${left > 0 ? `Còn ${left} câu chưa trả lời. ` : ''}Sau khi nộp, bạn không sửa đáp án được nữa.`,
+      })
+      if (!yes) return
+    }
+    if (submitted.current) return // bị dừng thi hoặc hết giờ trong lúc hộp hỏi đang mở
     submitted.current = true
+    setSubmitting(true)
     try {
       if (!pausedRef.current) await flushPending()
       const r = await api(`/api/attempts/${attemptId}/submit`, { method: 'POST' })
@@ -268,15 +289,15 @@ export default function ExamRoom() {
     } catch (e: any) {
       submitted.current = false
       if (!handled(e)) setErr(e.message)
-    }
+    } finally { setSubmitting(false) }
   }
 
   if (terminated) return <Terminated reason={terminated.reason} />
   if (result) {
     return (
-      <div className="panel">
+      <div className="panel narrow">
         <h1>Đã nộp bài</h1>
-        <p>{result.correct != null && <>Số câu đúng: {result.correct}/{result.total} · </>}Điểm: <b>{result.score}</b></p>
+        <p>{result.correct != null && <>Số câu đúng: {result.correct}/{result.total} · </>}Điểm: <b>{result.score != null ? fmtScore(result.score) : '–'}</b></p>
         <button onClick={() => nav('/candidate')}>Về trang chủ</button>
       </div>
     )
@@ -288,49 +309,54 @@ export default function ExamRoom() {
   const nPending = Object.keys(pending.current).length
 
   return (
-    <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) 260px' }}>
+    <>
+    {/* Có lớp phủ thì phần dưới không nhận chuột, bàn phím (kể cả nút Nộp bài). React 18 chưa có kiểu cho `inert`. */}
+    <div className="exam-room" {...(paused || offline ? { inert: '' } : {})}>
       <div className="panel">
+        <h1 className="sr-only">Bài thi</h1>
         {paused || offline ? (
           <p className="muted">Đề thi được ẩn trong lúc tạm dừng.</p>
+        ) : !qs.length && !err ? (
+          <p className="muted">{netDown ? 'Chưa tải được đề thi, đang thử lại…' : 'Đang tải đề thi…'}</p>
         ) : (
           qs.map((q, i) => (
-            <div key={q.id} className="question">
-              <b>Câu {i + 1}.</b> {q.text}
+            <fieldset key={q.id} className="question">
+              <legend><b>Câu {i + 1}.</b> {q.text}</legend>
               {q.options.map((o, j) => (
                 <label key={j} className="option">
                   <input type="radio" name={`q${q.id}`} checked={answers[q.id] === j} onChange={() => choose(q.id, j)} />
                   <span>{String.fromCharCode(65 + j)}. {o}</span>
                 </label>
               ))}
-            </div>
+            </fieldset>
           ))
         )}
-        {err && <p className="error">{err}</p>}
+        <Notice error={err} />
       </div>
-      <div>
-        <div className="panel" style={{ position: 'sticky', top: 16 }}>
+        <aside className="panel exam-side" aria-label="Thời gian và thiết bị">
           <div className="muted">Thời gian còn lại{paused ? ' (đang dừng)' : ''}</div>
-          <div className="timer" style={{ color: loadedRef.current && remaining < 60 ? 'var(--danger)' : undefined }}>{loadedRef.current ? `${mm}:${ss}` : '--:--'}</div>
-          <p className="muted">Đã trả lời {done}/{qs.length}{nPending > 0 ? ` · ${nPending} chưa lưu` : ''}</p>
-          {netDown && <p className="error" style={{ fontSize: 13 }}>Mất kết nối máy chủ, đang thử lại…</p>}
+          <div className={'timer' + (loadedRef.current && remaining < 60 ? ' low' : '')} role="timer">{loadedRef.current ? `${mm}:${ss}` : '--:--'}</div>
+          <p className="muted num">Đã trả lời {done}/{qs.length}{nPending > 0 ? ` · ${nPending} chưa lưu` : ''}</p>
+          {netDown && <p className="error">Mất kết nối máy chủ, đang thử lại…</p>}
           <VideoView stream={stream} label="Bạn" mirror />
-          {camErr && <p className="error" style={{ fontSize: 13 }}>{camErr}</p>}
+          {camErr && <p className="error" role="alert">{camErr}</p>}
           {side.stream && <div style={{ marginTop: 8 }}><VideoView stream={side.stream} label="Camera phụ" /></div>}
-          {side.error && <p className="error" style={{ fontSize: 13 }}>{side.error}</p>}
+          {side.error && <p className="error" role="alert">{side.error}</p>}
           <div className="row" style={{ marginTop: 8 }}>
-            <span className="muted" style={{ fontSize: 12 }}>Micro</span>
+            <span className="muted">Micro</span>
             <div style={{ flex: 1 }}><LevelBar db={mic?.active ? db : -100} /></div>
           </div>
-          {mic?.error && <p className="error" style={{ fontSize: 13 }}>{mic.error}</p>}
-          {mic?.active && mic.muted && <p className="error" style={{ fontSize: 13 }}>Micro đang bị tắt tiếng – hãy bật lại.</p>}
-          <button className="danger" style={{ width: '100%', marginTop: 12 }} onClick={() => submit(false)}>Nộp bài</button>
-        </div>
-      </div>
-      {toast && <div className={'toast' + (toast.good ? ' good' : '')} role="status">{toast.text}</div>}
+          {mic?.error && <p className="error" role="alert">{mic.error}</p>}
+          {mic?.active && mic.muted && <p className="error" role="alert">Micro đang bị tắt tiếng – hãy bật lại.</p>}
+          <button className="wide" style={{ marginTop: 14 }} disabled={submitting} onClick={() => submit(false)}>{submitting ? 'Đang nộp…' : 'Nộp bài'}</button>
+        </aside>
+    </div>
+      <div role="status">{toast && <div className={'toast' + (toast.good ? ' good' : '')}>{toast.text}</div>}</div>
       {(paused || offline) && (
         <PauseOverlay attemptId={attemptId} paused={paused} offline={offline} devices={devices} phoneUrl={phoneUrl} mic={mic}
           webcam={{ open: !!stream?.active, error: camErr, reopen: openWebcam }} />
       )}
-    </div>
+      {!paused && !offline && dialog}
+    </>
   )
 }

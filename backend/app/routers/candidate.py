@@ -22,7 +22,7 @@ from ..streaming.pause import PauseState
 from ..streaming.processor import AttemptProcessor
 from ..streaming.service import service
 from ..utils import public_base_url, remaining_seconds
-from .common import finish_attempt, read_image
+from .common import face_analyzer, finish_attempt, read_image
 from .ws import WS_SUBMITTED
 
 router = APIRouter(prefix="/api", tags=["candidate"])
@@ -142,13 +142,11 @@ def attempt_info(attempt_id: int, request: Request, db: Session = Depends(get_db
 
 
 @router.post("/attempts/{attempt_id}/verify-face")
-async def verify_face(attempt_id: int, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db),
-                      user: User = Depends(require_candidate)):
+def verify_face(attempt_id: int, request: Request, file: UploadFile = File(...), db: Session = Depends(get_db),
+                user: User = Depends(require_candidate)):
     a = _own_attempt(db, attempt_id, user, request)
-    if not service.analyzer_ready.wait(timeout=60) or service.analyzer is None:
-        raise HTTPException(503, f"Mô hình CV chưa sẵn sàng: {service.analyzer_error}")
-    img = await read_image(file)
-    fa = service.analyzer.face
+    fa = face_analyzer()
+    img = read_image(file)
     faces = fa.detect(img)
     if not faces:
         return {"ok": False, "message": "Không thấy khuôn mặt – hãy nhìn thẳng vào camera, đủ ánh sáng"}
