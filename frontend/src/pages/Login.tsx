@@ -1,17 +1,22 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { canAutoFocus, Field } from '../components/Field'
+import { Notice } from '../components/Notice'
 import { api, ApiError, setSession, User } from '../lib/api'
 
 export default function Login() {
   const nav = useNavigate()
   const [username, setU] = useState('')
   const [password, setP] = useState('')
+  const [missing, setMissing] = useState<{ username?: string; password?: string }>({})
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [lockUntil, setLockUntil] = useState(0) // bị giới hạn đăng nhập (429) tới thời điểm này
   const [now, setNow] = useState(Date.now())
   const waitS = Math.max(0, Math.ceil((lockUntil - now) / 1000))
   const [canRegister, setCanRegister] = useState(false)
+  const userRef = useRef<HTMLInputElement>(null)
+  const passRef = useRef<HTMLInputElement>(null)
   useEffect(() => { api<{ allow_register?: boolean }>('/api/system/info').then((i) => setCanRegister(!!i.allow_register)).catch(() => undefined) }, [])
 
   useEffect(() => {
@@ -25,6 +30,10 @@ export default function Login() {
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    const m = { username: username ? undefined : 'Nhập tên đăng nhập', password: password ? undefined : 'Nhập mật khẩu' }
+    setMissing(m)
+    if (m.username) { userRef.current?.focus(); return }
+    if (m.password) { passRef.current?.focus(); return }
     setBusy(true)
     setErr('')
     try {
@@ -39,6 +48,7 @@ export default function Login() {
         setErr('Bạn đã nhập sai quá nhiều lần.')
       } else if (e instanceof ApiError && e.status === 401) {
         setErr('Sai tên đăng nhập hoặc mật khẩu')
+        passRef.current?.focus()
       } else setErr(e.message)
     } finally {
       setBusy(false)
@@ -46,18 +56,23 @@ export default function Login() {
   }
 
   return (
-    <div className="container" style={{ maxWidth: 400, paddingTop: '12vh' }}>
-      <div className="panel">
+    <main className="auth">
+      <div>
         <h1>Đăng nhập</h1>
-        <p className="muted">Hệ thống thi trực tuyến giám sát bằng nhiều camera</p>
-        <form onSubmit={submit}>
-          <div className="field"><label>Tên đăng nhập</label><input value={username} onChange={(e) => setU(e.target.value)} autoFocus /></div>
-          <div className="field"><label>Mật khẩu</label><input type="password" value={password} onChange={(e) => setP(e.target.value)} /></div>
-          {err && <p className="error">{err}{waitS > 0 && <> Vui lòng thử lại sau <b>{waitS}</b> giây.</>}</p>}
-          <button disabled={busy || !username || waitS > 0} style={{ width: '100%' }}>Đăng nhập</button>
+        <p className="muted">Thi trực tuyến có giám sát bằng nhiều camera</p>
+        <form onSubmit={submit} noValidate>
+          <Field label="Tên đăng nhập" error={missing.username}>
+            <input ref={userRef} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setU(e.target.value)} autoFocus={canAutoFocus()} />
+          </Field>
+          <Field label="Mật khẩu" error={missing.password}>
+            <input ref={passRef} name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setP(e.target.value)} />
+          </Field>
+          <Notice error={err} />
+          {waitS > 0 && <p className="error num">Vui lòng thử lại sau <b>{waitS}</b> giây.</p>}
+          <button className="wide" disabled={busy || waitS > 0}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
         </form>
-        {canRegister && <p className="muted" style={{ marginTop: 12, textAlign: 'center' }}>Thí sinh chưa có tài khoản? <Link to="/register">Đăng ký</Link></p>}
+        {canRegister && <p className="muted" style={{ marginTop: 16 }}>Thí sinh chưa có tài khoản? <Link to="/register">Đăng ký</Link></p>}
       </div>
-    </div>
+    </main>
   )
 }

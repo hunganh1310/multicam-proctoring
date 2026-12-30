@@ -130,7 +130,7 @@ def main() -> None:
         else:
             if analyzer is None:
                 analyzer = Analyzer.load(s.models_dir, s.yolo_model, s.yolo_conf, s.device,
-                                         Schedule(s.face_every, s.headpose_every, s.hands_every, s.yolo_every))
+                                         Schedule(s.face_every, s.headpose_every, s.hands_every, s.yolo_every, s.face_side_every))
             analyzer.timings.samples.clear()
             print(f"[{sc.name}] {sc.duration:.1f}s, camera: {sc.cameras}, {len(sc.labels)} nhãn")
             seq, perf = extract_observations(sc, analyzer, hz)

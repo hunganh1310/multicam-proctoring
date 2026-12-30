@@ -11,6 +11,8 @@ numpy==1.26.4
 opencv-contrib-python==4.11.0.86  # mediapipe cũng dùng bản contrib
 mediapipe==1.2.3
 ultralytics==8.4.220
+onnxruntime==1.32.0  # chạy YOLO trên CPU (nhanh khoảng gấp đôi PyTorch)
+onnx==1.24.0  # chỉ dùng khi xuất YOLO sang ONNX (scripts/download_models.py)
 psutil==7.2.2
 cryptography==50.0.2
 webrtcvad-wheels==2.0.14.post1  # VAD cho giám sát âm thanh (có wheel Windows/Linux); thiếu thì tự dùng VAD năng lượng

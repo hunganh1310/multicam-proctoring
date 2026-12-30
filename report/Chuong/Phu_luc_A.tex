@@ -21,8 +21,9 @@ Phụ lục này đặc tả các use case còn lại: Làm bài thi (Bảng~\re
 1a. Thí sinh tải lại trang: hệ thống khôi phục câu hỏi, đáp án đã chọn và thời gian còn lại.\newline
 2a. Thí sinh rời tab hoặc thoát toàn màn hình: hệ thống ghi sự kiện tương ứng.\newline
 2b. Hệ thống phát cảnh báo: thí sinh nhận nhắc nhở chung trên màn hình.\newline
-2c. Bài thi bị tạm dừng do tiếng ồn: lớp phủ che câu hỏi cho tới khi bài thi tiếp tục (use case Tạm dừng / tiếp tục bài thi).\newline
-3a. Hết giờ (đã cộng thời gian tạm dừng): hệ thống tự động nộp bài. \\ \hline
+2c. Bài thi bị tạm dừng (ồn lớn, mất camera hoặc micro, giám thị dừng): đề được ẩn, trang nêu lý do và cách khắc phục cho tới khi bài thi tiếp tục (use case Tạm dừng / tiếp tục bài thi).\newline
+3a. Hết giờ (đã cộng thời gian tạm dừng): hệ thống tự động nộp bài.\newline
+3b. Giám thị kết thúc bài thi: hệ thống chấm điểm từ các đáp án đã lưu và trang thi thông báo bài thi đã kết thúc. \\ \hline
 \textbf{Hậu điều kiện} & Lượt thi ở trạng thái đã nộp, có điểm \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Làm bài thi}
@@ -46,8 +47,10 @@ Phụ lục này đặc tả các use case còn lại: Làm bài thi (Bảng~\re
 5. Hệ thống lưu và hiển thị ca thi trong danh sách. \\ \hline
 \textbf{Luồng thay thế} &
 3a. Tệp câu hỏi sai định dạng hoặc đáp án đúng nằm ngoài danh sách phương án: hệ thống báo lỗi, không lưu.\newline
+3b. Đã có thí sinh làm bài: hệ thống không cho đổi câu hỏi.\newline
 4a. Ảnh tham chiếu không có hoặc có nhiều khuôn mặt: hệ thống từ chối ảnh.\newline
-4b. Tên đăng nhập đã tồn tại: hệ thống báo trùng. \\ \hline
+4b. Tên đăng nhập đã tồn tại: hệ thống báo trùng.\newline
+4c. Giám thị sửa họ tên, đặt lại mật khẩu hoặc xóa tài khoản ở trang quản lý thí sinh; xóa tài khoản sẽ xóa cả bài làm, bằng chứng và ảnh khuôn mặt, và bị từ chối khi thí sinh đang làm bài. \\ \hline
 \textbf{Hậu điều kiện} & Ca thi sẵn sàng cho thí sinh vào phòng \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Quản lý ca thi}
@@ -65,13 +68,14 @@ Phụ lục này đặc tả các use case còn lại: Làm bài thi (Bảng~\re
 \textbf{Tiền điều kiện} & Giám thị đã đăng nhập; ca thi có thí sinh đã vào phòng \\ \hline
 \textbf{Luồng chính} &
 1. Giám thị mở màn hình giám sát của ca thi.\newline
-2. Hệ thống mở kết nối WebSocket, đăng ký nhận ảnh trực tiếp của mọi lượt thi đang diễn ra ở tần suất 1 ảnh/giây mỗi camera.\newline
-3. Hệ thống hiển thị lưới thí sinh, xếp thí sinh có đèn đỏ lên trước, với ảnh hai camera, đèn tín hiệu, mức âm thanh, số cảnh báo chưa duyệt và các luật đang kích hoạt; luồng cảnh báo và thông báo tạm dừng cập nhật theo thời gian thực.\newline
-4. Giám thị chọn một thí sinh để xem chi tiết; ảnh trực tiếp của thí sinh đó được nâng lên 5 ảnh/giây, kèm băng thông, bậc chất lượng ảnh, số mốc bị bỏ và độ lệch đồng bộ của từng camera. \\ \hline
+2. Hệ thống mở kết nối WebSocket, đăng ký nhận ảnh thu nhỏ của mọi lượt thi đang diễn ra ở tần suất 1 ảnh/giây mỗi camera.\newline
+3. Hệ thống hiển thị lưới thí sinh, xếp thí sinh có đèn đỏ lên trước, với ảnh hai camera, đèn tín hiệu, số cảnh báo chưa duyệt và nút tạm dừng bài thi; luồng cảnh báo và thông báo tạm dừng cập nhật theo thời gian thực.\newline
+4. Giám thị chọn một thí sinh để xem chi tiết; ảnh trực tiếp của thí sinh đó được nâng lên 5 ảnh/giây với kích thước đầy đủ; mục ``Chi tiết kỹ thuật'' cho biết độ trễ, băng thông, bậc chất lượng ảnh và độ lệch đồng bộ của từng camera, mức âm thanh. \\ \hline
 \textbf{Luồng thay thế} &
 2a. Mất kết nối: giao diện hiển thị trạng thái mất kết nối và tự kết nối lại.\newline
-4a. Độ lệch đồng bộ vượt dung sai hoặc camera ở bậc chất lượng thấp nhất: giao diện tô màu cảnh báo để giám thị lưu ý đường truyền của thí sinh. \\ \hline
-\textbf{Hậu điều kiện} & Không thay đổi dữ liệu \\ \hline
+3a. Mạng của thí sinh yếu hoặc mất: ô của thí sinh hiện nhãn tình trạng mạng để giám thị lưu ý.\newline
+4a. Giám thị tạm dừng, cho tiếp tục hoặc kết thúc bài thi: thực hiện use case Tạm dừng / tiếp tục bài thi. \\ \hline
+\textbf{Hậu điều kiện} & Không thay đổi dữ liệu, trừ khi giám thị tạm dừng, cho tiếp tục hoặc kết thúc bài thi \\ \hline
 \end{tabular}
 \caption{Đặc tả use case Giám sát trực tiếp}
 \label{tab:uc_giam_sat_truc_tiep}

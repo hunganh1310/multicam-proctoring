@@ -2,6 +2,10 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, apiFetch, Candidate, uploadBlob } from '../../lib/api'
 import { cleanUsername, newCandidateProblem } from '../../lib/candidateRules'
+import { useUnsavedGuard } from '../../lib/useUnsavedGuard'
+import { useConfirm } from '../../components/ConfirmDialog'
+import { Field } from '../../components/Field'
+import { Notice } from '../../components/Notice'
 
 interface Question { id?: number; text: string; options: string[]; correct_index: number }
 interface Exam {
@@ -12,12 +16,23 @@ interface Exam {
 
 const HEX64 = /^[0-9a-f]{64}$/i
 
+/** Trường thông tin chung (PUT /api/exams/{id} cần đủ để không bị đặt lại về mặc định) */
+const infoBody = (e: Exam) => {
+  const { title, description, duration_min, require_side_camera, record_raw, shuffle_questions } = e
+  return { title, description, duration_min, require_side_camera, record_raw, shuffle_questions }
+}
+const infoKey = (e: Exam) => JSON.stringify(infoBody(e))
+const qsKey = (arr: Question[]) => JSON.stringify(arr.map(({ text, options, correct_index }) => [text, options, correct_index]))
+
 export default function ExamEdit() {
   const { id } = useParams()
   const examId = Number(id)
   const nav = useNavigate()
   const [exam, setExam] = useState<Exam>()
+  const [savedInfo, setSavedInfo] = useState('') // infoKey của bản đang có trên server
+  const { ask, dialog } = useConfirm()
   const [qs, setQs] = useState<Question[]>([])
+  const [savedQs, setSavedQs] = useState<Question[]>([]) // câu hỏi đang có trên server
   const [cands, setCands] = useState<Candidate[]>() // undefined = chưa tải được
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set()) // danh sách đã lưu trên server
@@ -33,9 +48,10 @@ export default function ExamEdit() {
 
   const loadCands = () => api<Candidate[]>('/api/candidates').then((c) => { setCands(c); setCandMsg(undefined) })
     .catch((e) => setCandMsg({ ok: false, text: 'Không tải được danh sách thí sinh: ' + e.message }))
+  const applyQs = (q: Question[]) => { setQs(q); setSavedQs(q) }
   const load = async () => {
     const e = await api<Exam>(`/api/exams/${examId}`)
-    setExam(e); setQs(e.questions); setSelected(new Set(e.candidate_ids)); setSavedIds(new Set(e.candidate_ids)); setSebKey(e.seb_config_key ?? '')
+    setExam(e); setSavedInfo(infoKey(e)); applyQs(e.questions); setSelected(new Set(e.candidate_ids)); setSavedIds(new Set(e.candidate_ids)); setSebKey(e.seb_config_key ?? '')
     await loadCands()
   }
   useEffect(() => { load().catch((e) => setErr(e.message)) }, [examId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -43,14 +59,14 @@ export default function ExamEdit() {
   const flash = (m: string) => { setMsg(m); setErr(''); window.setTimeout(() => setMsg(''), 2500) }
   const fail = (e: any) => setErr(e.message)
 
+  const qsDirty = qsKey(qs) !== qsKey(savedQs)
+  const infoDirty = !!exam && infoKey(exam) !== savedInfo
+  const candsDirty = selected.size !== savedIds.size || [...selected].some((uid) => !savedIds.has(uid))
+  useUnsavedGuard(qsDirty || infoDirty || candsDirty)
+
   async function saveInfo() {
     if (!exam) return
-    await api(`/api/exams/${examId}`, { method: 'PUT', json: infoBody(exam) }).then(() => flash('Đã lưu thông tin')).catch(fail)
-  }
-  /** Trường thông tin chung (PUT /api/exams/{id} cần đủ để không bị đặt lại về mặc định) */
-  const infoBody = (e: Exam) => {
-    const { title, description, duration_min, require_side_camera, record_raw, shuffle_questions } = e
-    return { title, description, duration_min, require_side_camera, record_raw, shuffle_questions }
+    await api(`/api/exams/${examId}`, { method: 'PUT', json: infoBody(exam) }).then(() => { setSavedInfo(infoKey(exam)); flash('Đã lưu thông tin') }).catch(fail)
   }
   async function downloadSeb() {
     setSebBusy(true)
@@ -86,6 +102,7 @@ export default function ExamEdit() {
     try {
       const r = await api<Exam>(`/api/exams/${examId}`, { method: 'PUT', json: body })
       setExam({ ...exam, seb_config_key: r.seb_config_key, seb_quit_password_set: r.seb_quit_password_set })
+      setSavedInfo(infoKey(exam)) // PUT này gửi kèm cả thông tin chung
       setSebKey(r.seb_config_key ?? '')
       setQuitPw('')
       flash(opts.password
@@ -95,10 +112,15 @@ export default function ExamEdit() {
   }
   async function saveQuestions() {
     await api(`/api/exams/${examId}/questions`, { method: 'PUT', json: qs.map(({ text, options, correct_index }) => ({ text, options: options.filter((o) => o.trim()), correct_index })) })
-      .then((r) => { setQs(r); flash('Đã lưu câu hỏi') }).catch(fail)
+      .then((r) => { applyQs(r); flash('Đã lưu câu hỏi') }).catch(fail)
   }
   async function importFile(f: File) {
-    await uploadBlob(`/api/exams/${examId}/questions/import`, f, f.name).then((r) => { setQs(r); flash(`Đã nhập, tổng ${r.length} câu`) }).catch(fail)
+    // Server trả về toàn bộ danh sách đã lưu + câu vừa nhập, thay hết những gì đang sửa trên trang
+    if (qsDirty && !await ask({
+      title: 'Có câu hỏi chưa lưu', confirm: 'Bỏ thay đổi và nhập', cancel: 'Quay lại', danger: true,
+      body: 'Nhập file bây giờ sẽ làm mất các thay đổi đó. Hãy lưu câu hỏi trước nếu muốn giữ.',
+    })) return
+    await uploadBlob(`/api/exams/${examId}/questions/import`, f, f.name).then((r) => { applyQs(r); flash(`Đã nhập, tổng ${r.length} câu`) }).catch(fail)
   }
   async function candAction(action: () => Promise<string>) {
     setCandBusy(true); setCandMsg(undefined)
@@ -129,36 +151,39 @@ export default function ExamEdit() {
     return `Đã đăng ký ảnh khuôn mặt cho ${u.username}`
   })
   async function remove() {
-    if (!confirm('Xóa ca thi này cùng toàn bộ bài làm và sự kiện?')) return
+    if (!await ask({ title: 'Xóa ca thi này?', body: 'Toàn bộ bài làm và sự kiện của ca thi sẽ bị xóa. Không thể khôi phục.', confirm: 'Xóa ca thi', danger: true })) return
     await api(`/api/exams/${examId}`, { method: 'DELETE' }).then(() => nav('/proctor')).catch(fail)
   }
 
   if (!exam) return <p className="muted">{err || 'Đang tải…'}</p>
-  const candsDirty = selected.size !== savedIds.size || [...selected].some((uid) => !savedIds.has(uid))
   const setQ = (i: number, patch: Partial<Question>) => setQs((arr) => arr.map((q, j) => (j === i ? { ...q, ...patch } : q)))
 
   return (
     <div>
-      <div className="row" style={{ marginBottom: 12 }}>
+      <div className="page-head">
         <h1 style={{ marginRight: 'auto' }}>{exam.title}</h1>
-        <Link to={`/proctor/exam/${examId}/monitor`}><button>Mở màn hình giám sát</button></Link>
-        <button className="danger" onClick={remove}>Xóa</button>
+        <button className="ghost danger" onClick={remove}>Xóa ca thi</button>
+        <Link className="btn" to={`/proctor/exam/${examId}/monitor`}>Giám sát</Link>
       </div>
-      {msg && <p className="success">{msg}</p>}
-      {err && <p className="error">{err}</p>}
+      {/* Trang dài: kết quả lưu nổi ở góc để thấy được từ mọi mục */}
+      <div role="status">{msg && <div className="toast good">{msg}</div>}</div>
+      <div role="alert">{err && <div className="toast">{err}<button className="link" style={{ color: 'inherit', textDecoration: 'underline' }} onClick={() => setErr('')}>Đóng</button></div>}</div>
 
       <div className="panel">
-        <h2>Thông tin ca thi</h2>
-        <div className="grid grid-2">
-          <div className="field"><label>Tên</label><input value={exam.title} onChange={(e) => setExam({ ...exam, title: e.target.value })} /></div>
-          <div className="field"><label>Thời lượng (phút)</label><input type="number" value={exam.duration_min} onChange={(e) => setExam({ ...exam, duration_min: Number(e.target.value) })} /></div>
+        <div className="panel-head">
+          <h2>Thông tin ca thi</h2>
+          {infoDirty && <span className="badge warn">Chưa lưu</span>}
+          <span className="spacer" /><button className={infoDirty ? undefined : 'ghost'} onClick={saveInfo}>Lưu thông tin</button>
         </div>
-        <div className="field"><label>Mô tả</label><textarea value={exam.description} onChange={(e) => setExam({ ...exam, description: e.target.value })} /></div>
+        <div className="grid grid-2">
+          <Field label="Tên"><input name="title" autoComplete="off" value={exam.title} onChange={(e) => setExam({ ...exam, title: e.target.value })} /></Field>
+          <Field label="Thời lượng (phút)"><input name="duration" type="number" min={1} inputMode="numeric" value={exam.duration_min} onChange={(e) => setExam({ ...exam, duration_min: Number(e.target.value) })} /></Field>
+        </div>
+        <Field label="Mô tả"><textarea name="description" value={exam.description} onChange={(e) => setExam({ ...exam, description: e.target.value })} /></Field>
         <div className="row">
           <label className="option"><input type="checkbox" checked={exam.require_side_camera} onChange={(e) => setExam({ ...exam, require_side_camera: e.target.checked })} /> Bắt buộc camera phụ (điện thoại hoặc webcam USB)</label>
           <label className="option"><input type="checkbox" checked={exam.shuffle_questions} onChange={(e) => setExam({ ...exam, shuffle_questions: e.target.checked })} /> Xáo trộn câu hỏi</label>
           <label className="option"><input type="checkbox" checked={exam.record_raw} onChange={(e) => setExam({ ...exam, record_raw: e.target.checked })} /> Ghi toàn bộ khung hình (thu dữ liệu đánh giá)</label>
-          <span className="spacer" /><button onClick={saveInfo}>Lưu</button>
         </div>
       </div>
 
@@ -169,51 +194,60 @@ export default function ExamEdit() {
           thí sinh mở file này để SEB tự vào trang thi. Mỗi lần tải, Config Key của ca thi được tính lại từ đúng file đó.
         </p>
         <div className="row">
-          <button onClick={downloadSeb} disabled={sebBusy}>Tải file .seb</button>
+          <button className="ghost" onClick={downloadSeb} disabled={sebBusy}>Tải file .seb</button>
           <span className="muted">Config Key hiện tại:</span>
           {exam.seb_config_key ? <code className="key">{exam.seb_config_key}</code> : <span className="muted">chưa có (sẽ tạo khi tải file .seb)</span>}
         </div>
         <div className="grid grid-2" style={{ marginTop: 12 }}>
-          <div className="field">
-            <label>Ghi đè Config Key (copy từ SEB Config Tool nếu bạn tự chỉnh file .seb)</label>
-            <input value={sebKey} onChange={(e) => setSebKey(e.target.value)} placeholder="64 ký tự hex; để trống = tự tính" spellCheck={false}
-              style={sebKey.trim() && !HEX64.test(sebKey.trim()) ? { borderColor: 'var(--danger)' } : undefined} />
-            {sebKey.trim() && !HEX64.test(sebKey.trim()) && <div className="error">Cần đúng 64 ký tự 0-9, a-f</div>}
-            <div className="row" style={{ marginTop: 6 }}>
-              <button className="small" disabled={sebBusy || (!!sebKey.trim() && !HEX64.test(sebKey.trim())) || sebKey.trim().toLowerCase() === (exam.seb_config_key ?? '')}
+          <div>
+            <Field label="Ghi đè Config Key" hint="Sao chép từ SEB Config Tool nếu bạn tự chỉnh file .seb"
+              error={sebKey.trim() && !HEX64.test(sebKey.trim()) ? 'Cần đúng 64 ký tự 0-9, a-f' : undefined}>
+              <input name="seb_config_key" autoComplete="off" value={sebKey} onChange={(e) => setSebKey(e.target.value)} placeholder="64 ký tự hex; để trống = tự tính…" spellCheck={false} />
+            </Field>
+            <div className="row">
+              <button className="small ghost" disabled={sebBusy || (!!sebKey.trim() && !HEX64.test(sebKey.trim())) || sebKey.trim().toLowerCase() === (exam.seb_config_key ?? '')}
                 onClick={() => saveSeb({ key: true })}>Lưu Config Key</button>
             </div>
           </div>
-          <div className="field">
-            <label>Mật khẩu thoát SEB {exam.seb_quit_password_set ? <span className="badge ok">đã đặt</span> : <span className="badge">chưa đặt</span>}</label>
-            <input type="password" autoComplete="new-password" value={quitPw} onChange={(e) => setQuitPw(e.target.value)}
+          <div>
+            <Field label={`Mật khẩu thoát SEB (${exam.seb_quit_password_set ? 'đã đặt' : 'chưa đặt'})`} hint="Đổi mật khẩu làm thay đổi file .seb: phải tải lại và gửi lại cho thí sinh.">
+            <input type="password" name="seb_quit_password" autoComplete="new-password" value={quitPw} onChange={(e) => setQuitPw(e.target.value)}
               placeholder={exam.seb_quit_password_set ? 'Nhập để đổi mật khẩu' : 'Đặt mật khẩu để thoát SEB'} maxLength={128} />
-            <div className="row" style={{ marginTop: 6 }}>
-              <button className="small" disabled={sebBusy || !quitPw} onClick={() => saveSeb({ password: 'set' })}>Lưu mật khẩu</button>
+            </Field>
+            <div className="row">
+              <button className="small ghost" disabled={sebBusy || !quitPw} onClick={() => saveSeb({ password: 'set' })}>Lưu mật khẩu</button>
               {exam.seb_quit_password_set && <button className="small ghost" disabled={sebBusy} onClick={() => saveSeb({ password: 'clear' })}>Bỏ mật khẩu</button>}
             </div>
-            <div className="muted">Đổi mật khẩu làm thay đổi file .seb: phải tải lại và gửi lại cho thí sinh.</div>
           </div>
         </div>
       </div>
 
       <div className="panel">
-        <div className="row"><h2 style={{ marginRight: 'auto' }}>Câu hỏi ({qs.length})</h2>
-          <label className="btn ghost" style={{ margin: 0, color: 'var(--primary)', background: 'transparent' }}>
-            Nhập từ file JSON/CSV<input type="file" accept=".json,.csv" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+        <div className="panel-head"><h2>Câu hỏi <span className="muted num">{qs.length}</span></h2>
+          {qsDirty && <span className="badge warn">Có câu hỏi chưa lưu</span>}
+          <span className="spacer" />
+          <label className="btn ghost file">
+            Nhập từ file<input type="file" accept=".json,.csv" className="sr-only" aria-label="Nhập câu hỏi từ file JSON hoặc CSV" onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = '' // cho phép chọn lại đúng file vừa lỗi
+              if (f) void importFile(f)
+            }} />
           </label>
-          <button className="ghost" onClick={() => setQs([...qs, { text: '', options: ['', '', '', ''], correct_index: 0 }])}>+ Thêm câu</button>
-          <button onClick={saveQuestions}>Lưu câu hỏi</button>
+          <button className="ghost" onClick={() => setQs([...qs, { text: '', options: ['', '', '', ''], correct_index: 0 }])}>Thêm câu</button>
+          <button className={qsDirty ? undefined : 'ghost'} onClick={saveQuestions}>Lưu câu hỏi</button>
         </div>
-        <p className="muted">CSV: <code>câu hỏi,A,B,C,D,đáp án(A-D)</code>. JSON: <code>[{'{'}"text","options":[...],"correct_index"{'}'}]</code></p>
+        <details className="tech" style={{ margin: '0 0 12px' }}>
+          <summary>Định dạng file nhập</summary>
+          <div className="muted">CSV: <code>câu hỏi,A,B,C,D,đáp án(A-D)</code><br />JSON: <code>[{'{'}"text","options":[…],"correct_index"{'}'}]</code></div>
+        </details>
         {qs.map((q, i) => (
           <div key={i} className="question">
-            <div className="row"><b>Câu {i + 1}</b><span className="spacer" /><button className="small ghost" onClick={() => setQs(qs.filter((_, j) => j !== i))}>Xóa</button></div>
-            <textarea value={q.text} onChange={(e) => setQ(i, { text: e.target.value })} placeholder="Nội dung câu hỏi" />
+            <div className="row" style={{ marginBottom: 6 }}><b>Câu {i + 1}</b><span className="spacer" /><button className="small ghost" aria-label={`Xóa câu ${i + 1}`} onClick={() => setQs(qs.filter((_, j) => j !== i))}>Xóa</button></div>
+            <textarea aria-label={`Nội dung câu ${i + 1}`} value={q.text} onChange={(e) => setQ(i, { text: e.target.value })} placeholder="Nội dung câu hỏi…" />
             {q.options.map((o, j) => (
-              <div key={j} className="option">
-                <input type="radio" checked={q.correct_index === j} onChange={() => setQ(i, { correct_index: j })} title="Đáp án đúng" />
-                <input value={o} onChange={(e) => setQ(i, { options: q.options.map((x, k) => (k === j ? e.target.value : x)) })} placeholder={`Phương án ${String.fromCharCode(65 + j)}`} />
+              <div key={j} className="option" style={{ padding: '4px 0', background: 'none', cursor: 'default' }}>
+                <input type="radio" name={`correct-${i}`} aria-label={`Câu ${i + 1}: đáp án đúng là ${String.fromCharCode(65 + j)}`} checked={q.correct_index === j} onChange={() => setQ(i, { correct_index: j })} title="Đáp án đúng" />
+                <input autoComplete="off" aria-label={`Câu ${i + 1}, phương án ${String.fromCharCode(65 + j)}`} value={o} onChange={(e) => setQ(i, { options: q.options.map((x, k) => (k === j ? e.target.value : x)) })} placeholder={`Phương án ${String.fromCharCode(65 + j)}`} />
               </div>
             ))}
           </div>
@@ -221,27 +255,28 @@ export default function ExamEdit() {
       </div>
 
       <div className="panel">
-        <div className="row">
-          <h2 style={{ marginRight: 'auto' }}>Thí sinh ({selected.size})</h2>
-          <Link to="/proctor/candidates">Quản lý thí sinh</Link>
+        <div className="panel-head">
+          <h2>Thí sinh <span className="muted num">{selected.size}</span></h2>
+          {candsDirty && <span className="badge warn">Chưa lưu danh sách: thí sinh chưa thấy ca thi</span>}
+          <span className="spacer" />
+          <Link className="btn ghost" to="/proctor/candidates">Quản lý thí sinh</Link>
           <button onClick={saveCandidates} disabled={candBusy || !candsDirty}>Lưu danh sách</button>
         </div>
-        <p className="muted">Tích chọn thí sinh được dự thi rồi bấm "Lưu danh sách".</p>
-        {candsDirty && <p><span className="badge warn">Chưa lưu danh sách: thí sinh chưa thấy ca thi</span></p>}
-        {candMsg && <p className={candMsg.ok ? 'success' : 'error'}>{candMsg.text}</p>}
+        <p className="muted">Tích chọn thí sinh được dự thi rồi bấm “Lưu danh sách”.</p>
+        <Notice error={candMsg && !candMsg.ok && candMsg.text} ok={candMsg?.text} />
         {!cands && (candMsg ? <button className="small ghost" onClick={loadCands}>Thử lại</button> : <p className="muted">Đang tải danh sách thí sinh…</p>)}
         {cands && !cands.length && <p className="muted">Chưa có thí sinh nào. Thêm nhanh ở bên dưới, thêm ở trang <Link to="/proctor/candidates">Quản lý thí sinh</Link>, hoặc để thí sinh tự đăng ký ở trang đăng nhập.</p>}
-        {cands && cands.length > 0 && <table>
-          <thead><tr><th></th><th>Tài khoản</th><th>Họ tên</th><th>Ảnh tham chiếu</th></tr></thead>
+        {cands && cands.length > 0 && <div className="scroll-x"><table>
+          <thead><tr><th className="fit"><span className="sr-only">Dự thi</span></th><th>Tài khoản</th><th>Họ tên</th><th>Ảnh tham chiếu</th></tr></thead>
           <tbody>
             {cands.map((c) => (
               <tr key={c.id}>
-                <td><input type="checkbox" style={{ width: 'auto' }} checked={selected.has(c.id)} onChange={(e) => {
+                <td><input type="checkbox" aria-label={`Cho ${c.full_name || c.username} dự thi`} checked={selected.has(c.id)} onChange={(e) => {
                   const s = new Set(selected); e.target.checked ? s.add(c.id) : s.delete(c.id); setSelected(s)
                 }} /></td>
                 <td>{c.username}</td><td>{c.full_name}</td>
                 <td><div className="row">{c.has_face ? <span className="badge ok">Đã có</span> : <span className="badge">Chưa có</span>}
-                  <label className="muted" style={{ cursor: candBusy ? 'not-allowed' : 'pointer', margin: 0 }}>Tải ảnh…<input type="file" accept="image/*" hidden disabled={candBusy} onChange={(e) => {
+                  <label className={'file file-link' + (candBusy ? ' disabled' : '')}>{c.has_face ? 'Thay ảnh…' : 'Tải ảnh…'}<input type="file" className="sr-only" aria-label={`${c.has_face ? 'Thay' : 'Tải'} ảnh tham chiếu của ${c.username}`} accept="image/*" disabled={candBusy} onChange={(e) => {
                     const f = e.target.files?.[0]
                     e.target.value = '' // cho phép chọn lại đúng file vừa lỗi
                     if (f) uploadPhoto(c.id, f)
@@ -250,14 +285,15 @@ export default function ExamEdit() {
               </tr>
             ))}
           </tbody>
-        </table>}
+        </table></div>}
         {cands && <form className="row" style={{ marginTop: 12 }} onSubmit={addCandidate}>
-          <input placeholder="Tên đăng nhập" autoComplete="off" spellCheck={false} value={newC.username} onChange={(e) => setNewC({ ...newC, username: cleanUsername(e.target.value) })} style={{ maxWidth: 160 }} />
-          <input placeholder="Mật khẩu (từ 6 ký tự)" autoComplete="off" spellCheck={false} value={newC.password} onChange={(e) => setNewC({ ...newC, password: e.target.value })} style={{ maxWidth: 160 }} />
-          <input placeholder="Họ tên" value={newC.full_name} onChange={(e) => setNewC({ ...newC, full_name: e.target.value })} style={{ maxWidth: 220 }} />
-          <button type="submit" className="ghost" disabled={candBusy}>+ Thêm thí sinh</button>
+          <input aria-label="Tên đăng nhập" placeholder="Tên đăng nhập" autoComplete="off" spellCheck={false} value={newC.username} onChange={(e) => setNewC({ ...newC, username: cleanUsername(e.target.value) })} style={{ maxWidth: 160 }} />
+          <input aria-label="Mật khẩu" placeholder="Mật khẩu (từ 6 ký tự)" autoComplete="off" spellCheck={false} value={newC.password} onChange={(e) => setNewC({ ...newC, password: e.target.value })} style={{ maxWidth: 160 }} />
+          <input aria-label="Họ tên" autoComplete="off" placeholder="Họ tên" value={newC.full_name} onChange={(e) => setNewC({ ...newC, full_name: e.target.value })} style={{ maxWidth: 220 }} />
+          <button type="submit" className="ghost" disabled={candBusy}>Thêm thí sinh</button>
         </form>}
       </div>
+      {dialog}
     </div>
   )
 }

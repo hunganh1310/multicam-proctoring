@@ -6,6 +6,7 @@ import { MicCapture, micErrorMessage, MicState, openMicrophone } from './mic'
 import { CameraStreamer, FatalStreamError, openCamera, StreamerStats } from './streamer'
 
 type Listener = (m: any) => void
+const TICKET_TIMEOUT_MS = 8000
 
 /** Camera phụ là webcam USB, chạy ngay trong trang thi. */
 export interface SideState { stream?: MediaStream; deviceId?: string; stats?: StreamerStats; error?: string }
@@ -15,8 +16,10 @@ export interface SideState { stream?: MediaStream; deviceId?: string; stats?: St
  * Chỉ khi backend cũ không có endpoint vé (404) mới dùng `?token=<JWT>` (chạy được khi SEB_ENFORCE=false).
  */
 async function cameraUrl(attemptId: number, camera: 'main' | 'side'): Promise<string> {
+  const abort = new AbortController()
+  const timer = window.setTimeout(() => abort.abort(), TICKET_TIMEOUT_MS) // mạng chết: đừng treo việc nối lại
   try {
-    const r = await api<{ ticket: string; expires_in: number }>(`/api/candidate/attempts/${attemptId}/ws-ticket`, { method: 'POST' })
+    const r = await api<{ ticket: string; expires_in: number }>(`/api/candidate/attempts/${attemptId}/ws-ticket`, { method: 'POST', signal: abort.signal })
     return wsUrl(`/ws/cam/${attemptId}/${camera}?ticket=${encodeURIComponent(r.ticket)}`)
   } catch (e) {
     if (e instanceof ApiError) {
@@ -27,6 +30,8 @@ async function cameraUrl(attemptId: number, camera: 'main' | 'side'): Promise<st
       }
     }
     throw e
+  } finally {
+    window.clearTimeout(timer)
   }
 }
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +25,31 @@ class Schedule:
     headpose_every: int = 1
     hands_every: int = 1
     yolo_every: int = 3
+    face_side_every: int = 2     # camera phụ chỉ cần biết có mấy khuôn mặt, không cần từng khung
     max_age: float = 1.5
+
+
+# Tỉ lệ thời gian bận của vòng xử lý (thời gian xử lý / chu kỳ): vượt mức trên thì giãn lịch, dưới mức dưới thì trả lại
+LOAD_HIGH, LOAD_LOW = 0.95, 0.6
+LOAD_HOLD_S = 5.0
+LOAD_ALPHA = 0.1
+
+
+class LoadGovernor:
+    """Giãn lịch các module phụ (YOLO, tay, mặt ở camera phụ) gấp đôi khi server không kịp xử lý, để hướng nhìn và
+    khuôn mặt ở webcam vẫn được xem đủ dày. Dùng chung cho mọi lượt thi vì chung CPU và chung mô hình."""
+
+    def __init__(self) -> None:
+        self.stride = 1
+        self.load = 0.0
+        self._changed = float("-inf")
+
+    def report(self, busy_ratio: float, now: float) -> None:
+        self.load += LOAD_ALPHA * (min(busy_ratio, 3.0) - self.load)
+        want = 2 if self.load > LOAD_HIGH else 1 if self.load < LOAD_LOW else self.stride
+        if want != self.stride and now - self._changed >= LOAD_HOLD_S:
+            self.stride, self._changed = want, now
+            log.info("Tải xử lý %.0f%% -> %s", self.load * 100, "giãn lịch nhận diện" if want > 1 else "lịch bình thường")
 
 
 @dataclass
@@ -57,6 +81,7 @@ class Analyzer:
         self.objects = objects
         self.schedule = schedule or Schedule()
         self.timings = ModuleTimings()
+        self.governor = LoadGovernor()
 
     @classmethod
     def load(cls, models_dir: Path, yolo_model: str, yolo_conf: float, device: str, schedule: Schedule,
@@ -104,6 +129,7 @@ class Analyzer:
         verify_ref: np.ndarray | None = None,
     ) -> dict[str, CameraObservation]:
         sch = self.schedule
+        slow = self.governor.stride
         t_start = time.perf_counter()
         out: dict[str, CameraObservation] = {}
         for cam in cameras:
@@ -111,24 +137,33 @@ class Analyzer:
             if frame is None:
                 out[cam] = CameraObservation(cam, synced.ts, available=False)
                 continue
-            img = frame.image
-            h, w = img.shape[:2]
-            obs = CameraObservation(cam, frame.ts, True, w, h)
             p = prev.get(cam)
             reuse_ok = p is not None and p.available and (frame.ts - p.ts) <= sch.max_age
+            if reuse_ok and p.ts == frame.ts:  # đúng khung đã phân tích ở vòng trước
+                out[cam] = replace(p, fresh=set())
+                continue
+            try:
+                img = frame.image
+            except ValueError:  # ảnh hỏng: camera này không cho biết gì, camera kia vẫn phải được phân tích
+                out[cam] = CameraObservation(cam, synced.ts, available=False)
+                continue
+            h, w = img.shape[:2]
+            obs = CameraObservation(cam, frame.ts, True, w, h)
             if reuse_ok:
-                obs.last_run = dict(p.last_run)
+                obs.last_run, obs.run_ts = dict(p.last_run), dict(p.run_ts)
 
             def due(every: int, name: str) -> bool:
-                """Chạy nếu chưa có kết quả dùng lại được, hoặc đã qua đủ `every` vòng kể từ lần chạy trước."""
+                """Chạy nếu chưa có kết quả dùng lại được, kết quả đã cũ hơn `max_age` (vòng xử lý chậm), hoặc đã qua đủ
+                `every` vòng kể từ lần chạy trước."""
                 last = obs.last_run.get(name)
-                return not reuse_ok or last is None or tick - last >= max(1, every)
+                return (not reuse_ok or last is None or tick - last >= max(1, every)
+                        or frame.ts - obs.run_ts[name] > sch.max_age)
 
             def ran(name: str) -> None:
                 obs.fresh.add(name)
-                obs.last_run[name] = tick
+                obs.last_run[name], obs.run_ts[name] = tick, frame.ts
 
-            if self.face and due(sch.face_every, "face"):
+            if self.face and due(sch.face_every if cam == MAIN else sch.face_side_every * slow, "face"):
                 obs.faces = self._timed("face_yunet", self.face.detect, img)
                 ran("face")
             elif p:
@@ -141,12 +176,13 @@ class Analyzer:
                 obs.pose = p.pose
             if cam == MAIN:
                 _update_mouth_hist(obs, p if reuse_ok else None)
-            if self.hands and due(sch.hands_every, "hands"):
+            # Tay chỉ dùng làm bằng chứng ở camera phụ (xem rules._side_hands) -> không chạy trên webcam
+            if cam == SIDE and self.hands and due(sch.hands_every * slow, "hands"):
                 obs.hands = self._timed("hands_mediapipe", self.hands.detect, img)
                 ran("hands")
             elif p:
                 obs.hands = p.hands
-            if self.objects and due(sch.yolo_every, "yolo"):
+            if self.objects and due(sch.yolo_every * slow, "yolo"):
                 obs.objects = self._timed("yolo", self.objects.detect, img)
                 ran("yolo")
             elif p:
@@ -155,6 +191,8 @@ class Analyzer:
                 emb = self._timed("face_sface", self.face.embed, img, obs.faces[0])
                 obs.identity_sim = self.face.similarity(emb, verify_ref)
             derive_features(obs)
+            if "hands" not in obs.last_run:  # không chạy nhận diện tay -> không biết, không phải "không có tay"
+                obs.feats["n_hands"] = obs.feats["holding_object"] = None
             out[cam] = obs
         self.timings.add("pipeline_total", (time.perf_counter() - t_start) * 1000)
         return out

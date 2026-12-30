@@ -1,7 +1,7 @@
 \documentclass[../DoAn.tex]{subfiles}
 \begin{document}
 
-Chương 2 đã xác định các hành vi cần phát hiện và các yêu cầu về độ trễ, hiệu năng, quyền riêng tư. Chương này trình bày nền tảng lý thuyết và công nghệ dùng để đáp ứng các yêu cầu đó, theo hai nhóm: (i) các bài toán thị giác máy tính, xử lý âm thanh, đồng bộ thời gian, kết hợp đa nguồn và độ đo đánh giá; (ii) các công nghệ xây dựng ứng dụng web thời gian thực, trình duyệt khóa và hạ tầng triển khai. Với mỗi lựa chọn, chương nêu các phương án thay thế và lý do lựa chọn.
+Chương 2 đã xác định các hành vi cần phát hiện và các yêu cầu về độ trễ, hiệu năng, quyền riêng tư. Chương này trình bày nền tảng lý thuyết và công nghệ dùng để đáp ứng các yêu cầu đó, theo hai nhóm: (i) các bài toán thị giác máy tính, xử lý âm thanh, đồng bộ thời gian, kết hợp đa nguồn và các đại lượng đánh giá; (ii) các công nghệ xây dựng ứng dụng web thời gian thực, trình duyệt khóa và hạ tầng triển khai. Với mỗi lựa chọn, chương nêu các phương án thay thế và lý do lựa chọn.
 
 \section{Phát hiện và xác thực khuôn mặt}
 \label{section:3.1}
@@ -29,9 +29,9 @@ Tư thế đầu được dùng để phát hiện thí sinh quay đầu hoặc 
 \text{roll}&=\operatorname{atan2}(R_{21},R_{11}),
 \end{aligned}
 \end{equation}
-với quy ước pitch dương khi thí sinh ngẩng lên và yaw dương khi mặt quay sang phải của ảnh. Dấu trừ ở công thức pitch xuất phát từ hệ tọa độ của mô hình mặt chuẩn (trục $z$ hướng về camera): thành phần $\operatorname{atan2}(R_{32},R_{33})$ dương khi mặt cúi xuống; phiên bản đầu của hệ thống bỏ sót dấu này (xem Mục~\ref{section:kiem_thu}). Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này. Các điểm mốc ở vùng tai và miệng còn được dùng cho luật ``tay đưa lên tai/miệng''.
+với quy ước pitch dương khi thí sinh ngẩng lên và yaw dương khi mặt quay sang phải của ảnh. Dấu trừ ở công thức pitch xuất phát từ hệ tọa độ của mô hình mặt chuẩn (trục $z$ hướng về camera): thành phần $\operatorname{atan2}(R_{32},R_{33})$ dương khi mặt cúi xuống; phiên bản đầu của hệ thống bỏ sót dấu này (xem Mục~\ref{section:kiem_thu}). Vì vị trí đặt webcam và tư thế ngồi khác nhau giữa các thí sinh, hệ thống không dùng ngưỡng tuyệt đối mà lấy trung vị trong những giây đầu làm \emph{tư thế chuẩn} rồi xét độ lệch so với tư thế này.
 
-\textit{Phương án thay thế.} Cách cổ điển là giải bài toán Perspective-n-Point bằng \texttt{solvePnP} của OpenCV từ sáu điểm mốc 2D và một mô hình mặt 3D trung bình; cách này đơn giản nhưng nhạy với sai số điểm mốc. Các mô hình hồi quy góc trực tiếp như 6DRepNet chính xác nhưng cần GPU. Face Landmarker được chọn vì vừa cho góc ổn định, vừa cung cấp điểm mốc và hệ số biểu cảm dùng lại cho hướng nhìn, cử động miệng và luật cử chỉ tay; khi bật đầu ra hệ số biểu cảm, thời gian chạy đo được khoảng 7~ms mỗi ảnh trên CPU.
+\textit{Phương án thay thế.} Cách cổ điển là giải bài toán Perspective-n-Point bằng \texttt{solvePnP} của OpenCV từ sáu điểm mốc 2D và một mô hình mặt 3D trung bình; cách này đơn giản nhưng nhạy với sai số điểm mốc. Các mô hình hồi quy góc trực tiếp như 6DRepNet chính xác nhưng cần GPU. Face Landmarker được chọn vì vừa cho góc ổn định, vừa cung cấp điểm mốc và hệ số biểu cảm dùng lại cho hướng nhìn và cử động miệng; khi bật đầu ra hệ số biểu cảm, thời gian chạy đo được khoảng 7~ms mỗi ảnh trên CPU.
 
 \subsection{Hướng nhìn của mắt và cử động miệng}
 \label{subsection:3.2.gaze}
@@ -52,13 +52,15 @@ trong đó các hệ số $25^\circ$ và $20^\circ$ xấp xỉ góc quay của n
 
 \section{Nhận diện điểm mốc bàn tay}
 \label{section:3.3}
-\textbf{MediaPipe Hand Landmarker}~\cite{zhang2020mediapipehands} gồm hai giai đoạn: một bộ phát hiện lòng bàn tay định vị vùng tay, sau đó một mô hình hồi quy 21 điểm mốc (cổ tay, các khớp và đầu ngón) kèm nhãn tay trái/phải. Từ các điểm mốc, hệ thống suy ra ba loại dấu hiệu: tay gần tai hoặc miệng (khoảng cách từ đầu ngón tới điểm mốc mặt nhỏ hơn một tỷ lệ của bề rộng mặt), tay dưới mép bàn (cổ tay nằm dưới đường mép bàn trên ảnh camera phụ), và cầm vật thể (khung bao bàn tay chồng lấn với khung bao điện thoại hoặc sách).
+\textbf{MediaPipe Hand Landmarker}~\cite{zhang2020mediapipehands} gồm hai giai đoạn: một bộ phát hiện lòng bàn tay định vị vùng tay, sau đó một mô hình hồi quy 21 điểm mốc (cổ tay, các khớp và đầu ngón) kèm nhãn tay trái/phải. Hệ thống chỉ chạy mô hình này trên ảnh camera phụ, nơi thấy được hai tay của thí sinh, và suy ra hai dấu hiệu: số bàn tay nhìn thấy, và việc cầm vật thể (khung bao bàn tay chồng lấn với khung bao của điện thoại hoặc sách). Các dấu hiệu này không tự gây cảnh báo mà là bằng chứng phụ để xác nhận hoặc phản bác các luật về hướng nhìn (Mục~\ref{section:5.2}).
 
 \textit{Phương án thay thế.} OpenPose ước lượng đồng thời khung xương toàn thân và bàn tay nhưng rất nặng; MediaPipe Holistic gộp mặt, thân và tay nhưng chậm hơn khi chỉ cần tay. Hand Landmarker được chọn vì nhẹ, ổn định với tay bị che một phần và chạy trên CPU khoảng 10--15~ms mỗi ảnh.
 
 \section{Phát hiện vật thể với YOLO}
 \label{section:3.4}
-Họ mô hình YOLO~\cite{redmon2016yolo} giải bài toán phát hiện vật thể theo kiểu một giai đoạn: một mạng duy nhất dự đoán trực tiếp khung bao và lớp trên lưới đặc trưng, nhờ đó nhanh hơn các phương pháp hai giai đoạn như Faster R-CNN. Phiên bản YOLO11 của Ultralytics~\cite{jocher2024yolo11} có biến thể \emph{nano} với khoảng 2,6 triệu tham số, được huấn luyện trên COCO~\cite{lin2014coco} với 80 lớp, trong đó có \texttt{person}, \texttt{cell phone}, \texttt{book} và \texttt{laptop}. Hệ thống dùng lớp \texttt{person} để đếm người, \texttt{cell phone} để phát hiện điện thoại, \texttt{book} cho sách và tài liệu; lớp \texttt{remote} thường bị nhầm với điện thoại cầm tay nên được gộp vào lớp điện thoại với độ tin cậy giảm. Ultralytics cũng hỗ trợ tinh chỉnh (fine-tune) trên bộ dữ liệu riêng và xuất sang ONNX hoặc OpenVINO để tăng tốc.
+Họ mô hình YOLO~\cite{redmon2016yolo} giải bài toán phát hiện vật thể theo kiểu một giai đoạn: một mạng duy nhất dự đoán trực tiếp khung bao và lớp trên lưới đặc trưng, nhờ đó nhanh hơn các phương pháp hai giai đoạn như Faster R-CNN. Phiên bản YOLO11 của Ultralytics~\cite{jocher2024yolo11} có biến thể \emph{nano} với khoảng 2,6 triệu tham số, được huấn luyện trên COCO~\cite{lin2014coco} với 80 lớp, trong đó có \texttt{person}, \texttt{cell phone}, \texttt{book} và \texttt{laptop}. Hệ thống dùng lớp \texttt{person} để đếm người, \texttt{cell phone} để phát hiện điện thoại, \texttt{book} cho sách và tài liệu; lớp \texttt{remote} thường bị nhầm với điện thoại cầm tay nên được gộp vào lớp điện thoại với độ tin cậy giảm. Các lớp còn lại bị bỏ qua. Ultralytics cũng hỗ trợ tinh chỉnh (fine-tune) trên bộ dữ liệu riêng và xuất mô hình sang các định dạng khác.
+
+Khi vận hành, YOLO11n được xuất sang định dạng ONNX (Open Neural Network Exchange) và chạy bằng ONNX Runtime~\cite{onnxruntime} trên CPU, không cần nạp PyTorch vào bộ nhớ. Cách này giảm rõ thời gian suy luận và lượng RAM so với chạy trực tiếp bằng PyTorch trên cùng máy thử nghiệm (Mục~\ref{section:4.6}). Nếu thiếu tệp ONNX hoặc máy có GPU, hệ thống quay về dùng PyTorch.
 
 \textit{Phương án thay thế.} SSD-MobileNet nhẹ nhưng kém chính xác với vật nhỏ như điện thoại; Faster R-CNN và RT-DETR chính xác hơn nhưng chậm trên CPU. YOLO11n được chọn vì cân bằng tốt giữa tốc độ và độ chính xác, có công cụ huấn luyện lại thuận tiện. Do đây là mô hình nặng nhất trong pipeline, hệ thống chỉ chạy YOLO một lần sau mỗi ba vòng xử lý (Mục~\ref{section:5.3}).
 
@@ -94,13 +96,16 @@ Theo tổng quan của Atrey và cộng sự~\cite{atrey2010multimodal}, việc 
 
 Đồ án áp dụng kết hợp mức quyết định có xét thời gian: mỗi camera đưa ra bằng chứng ba giá trị (xác nhận, phản bác, không xác định) cho từng hành vi tại mỗi thời điểm, và risk engine dùng máy trạng thái để tích lũy thời lượng theo mức đồng thuận giữa các camera. Lựa chọn này phù hợp với điều kiện ít dữ liệu gán nhãn, yêu cầu giải thích được cho giám thị và yêu cầu vẫn hoạt động khi chỉ có một camera. Thiết kế chi tiết được trình bày ở Mục~\ref{section:5.2}.
 
-\section{Độ đo đánh giá}
+\section{Các đại lượng đánh giá}
 \label{section:3.7}
-Hệ thống được đánh giá ở mức sự kiện. Gọi $TP$ là số cảnh báo khớp với một đoạn hành vi được gán nhãn, $FP$ là số cảnh báo không khớp đoạn nào (báo động nhầm) và $FN$ là số đoạn hành vi không được cảnh báo. Các độ đo chuẩn~\cite{powers2011evaluation} được dùng:
-\begin{equation}
-P = \frac{TP}{TP+FP},\qquad R = \frac{TP}{TP+FN},\qquad F_1 = \frac{2PR}{P+R}.
-\end{equation}
-Do hành vi gian lận hiếm trong một buổi thi thực tế, đồ án dùng thêm \emph{tỷ lệ báo động nhầm} tính bằng số $FP$ trên mỗi phút video, phản ánh trực tiếp gánh nặng của giám thị. Độ trễ cảnh báo là khoảng thời gian từ lúc hành vi bắt đầu đến lúc cảnh báo được phát. Về hiệu năng, đồ án đo số vòng xử lý mỗi giây của pipeline, thời gian xử lý của từng mô hình, mức sử dụng CPU và RAM.
+Đồ án đánh giá hệ thống theo bốn nhóm đại lượng đo được trực tiếp trên hệ thống đang chạy:
+\begin{itemize}
+    \item \emph{Độ trễ cảnh báo}: khoảng thời gian từ lúc hành vi bắt đầu đến lúc cảnh báo được phát. Đại lượng này cho thấy lợi ích của việc hai camera cùng xác nhận so với một camera.
+    \item \emph{Số cảnh báo thừa}: số cảnh báo phát ra ngoài các đoạn hành vi có trong kịch bản, phản ánh gánh nặng của giám thị.
+    \item \emph{Chất lượng thu nhận}: độ lệch thời gian giữa hai khung hình được ghép, tỷ lệ vòng xử lý có đủ hai góc nhìn, băng thông và số mốc chụp bị bỏ khi mạng yếu.
+    \item \emph{Hiệu năng}: số vòng xử lý mỗi giây, thời gian chạy của từng mô hình (trung bình và phân vị 95), độ trễ từ lúc chụp đến khi phân tích xong, mức sử dụng CPU và RAM.
+\end{itemize}
+Đồ án không công bố độ chính xác thống kê (precision, recall) của các luật vì chưa có bộ dữ liệu người thật đủ lớn; phạm vi của các kết luận được nêu rõ ở Mục~\ref{section:4.6}.
 
 \section{Công nghệ xây dựng ứng dụng}
 \label{section:3.8}
@@ -123,7 +128,7 @@ Thí sinh thi tại nhà nên hệ thống phải truy cập được từ Inter
 Trên máy ảo, Caddy~\cite{caddy} đóng vai trò reverse proxy: nhận kết nối HTTPS và WebSocket ở cổng 443 rồi chuyển tiếp tới tiến trình FastAPI trong mạng Docker nội bộ. Caddy tự xin và tự gia hạn chứng chỉ từ Let's Encrypt theo giao thức ACME~\cite{rfc8555}. Vì Let's Encrypt chỉ cấp chứng chỉ cho tên miền, máy chủ dùng dịch vụ \texttt{sslip.io}, vốn phân giải tên dạng \texttt{1-2-3-4.sslip.io} về địa chỉ IP \texttt{1.2.3.4}, để có tên miền miễn phí trỏ về địa chỉ IP tĩnh (EIP) của máy ảo. So với Nginx kết hợp Certbot, Caddy cần ít cấu hình hơn (vài dòng) và tự xử lý nâng cấp WebSocket.
 
 \subsection{Máy chủ: FastAPI}
-FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ sẵn WebSocket, kiểm tra dữ liệu bằng Pydantic và tự sinh tài liệu API. Vì toàn bộ mô hình thị giác máy tính có thư viện Python (OpenCV, MediaPipe, Ultralytics), dùng Python cho máy chủ giúp tránh phải tách dịch vụ suy luận riêng. Phần mạng chạy trên vòng lặp sự kiện \texttt{asyncio}, còn phần suy luận chạy trên các luồng nền; các thư viện suy luận giải phóng khóa GIL khi tính toán nên các luồng chạy song song được. Các phương án thay thế gồm Flask (không có hỗ trợ bất đồng bộ và WebSocket sẵn), Django Channels (nặng, nhiều thành phần không cần thiết), hoặc Node.js (phải gọi sang tiến trình Python để suy luận).
+FastAPI~\cite{fastapi} là framework web Python bất đồng bộ, hỗ trợ sẵn WebSocket, kiểm tra dữ liệu bằng Pydantic và tự sinh tài liệu API. Vì toàn bộ mô hình thị giác máy tính có thư viện Python (OpenCV, MediaPipe, ONNX Runtime), dùng Python cho máy chủ giúp tránh phải tách dịch vụ suy luận riêng. Phần mạng chạy trên vòng lặp sự kiện \texttt{asyncio}, còn phần suy luận chạy trên các luồng nền; các thư viện suy luận giải phóng khóa GIL khi tính toán nên các luồng chạy song song được. Các phương án thay thế gồm Flask (không có hỗ trợ bất đồng bộ và WebSocket sẵn), Django Channels (nặng, nhiều thành phần không cần thiết), hoặc Node.js (phải gọi sang tiến trình Python để suy luận).
 
 \subsection{Giao diện: React}
 React~\cite{react} được dùng để xây dựng ứng dụng web một trang cho cả thí sinh, điện thoại và giám thị. Mô hình thành phần và hook giúp tái sử dụng các khối như khung video, trình phát bằng chứng và kết nối WebSocket. Vite được dùng làm công cụ đóng gói. Vue hoặc Svelte cũng đáp ứng được yêu cầu; React được chọn vì hệ sinh thái lớn và sinh viên đã quen thuộc.
@@ -144,8 +149,8 @@ Vắng mặt, người thứ hai & YuNet, YOLO11n (person) & Haar cascade, MTCNN
 Chống thi hộ & SFace (cosine) & FaceNet, ArcFace ResNet-100 \\ \hline
 Quay đầu, nhìn ra ngoài & Face Landmarker + ma trận quay & solvePnP, 6DRepNet \\ \hline
 Hướng nhìn, cử động miệng & Blendshapes + mống mắt của Face Landmarker & L2CS-Net, thiết bị theo dõi mắt \\ \hline
-Cử chỉ tay & Hand Landmarker & OpenPose, MediaPipe Holistic \\ \hline
-Điện thoại, sách & YOLO11n (COCO), có thể fine-tune & SSD-MobileNet, Faster R-CNN, RT-DETR \\ \hline
+Bàn tay, cầm vật & Hand Landmarker & OpenPose, MediaPipe Holistic \\ \hline
+Điện thoại, sách & YOLO11n (COCO) chạy bằng ONNX Runtime & SSD-MobileNet, Faster R-CNN, RT-DETR \\ \hline
 Đồng bộ đa camera & Ping/pong kiểu NTP + lưới thời gian chụp chung & Dùng thời điểm nhận, WebRTC RTP timestamp \\ \hline
 Giảm báo động nhầm & Kết hợp mức quyết định + máy trạng thái & Kết hợp mức đặc trưng (cần nhiều dữ liệu) \\ \hline
 Camera, micro trên trình duyệt & getUserMedia + HTTPS, AudioWorklet & Ứng dụng di động riêng, MediaRecorder \\ \hline
@@ -161,6 +166,6 @@ Triển khai & Vercel (giao diện) + EC2 Local Zone Hà Nội, Caddy, Let's Enc
 \label{tab:tong_hop_cong_nghe}
 \end{table}
 
-Chương này đã trình bày các mô hình thị giác máy tính gọn nhẹ cho từng bài toán con, các kỹ thuật xử lý âm thanh nhẹ, cơ sở của việc đồng bộ đồng hồ, lưới thời gian chụp và kết hợp đa nguồn ở mức quyết định, các độ đo đánh giá, các công nghệ web cho phép biến điện thoại thành camera phụ, trình duyệt khóa SEB và hạ tầng triển khai công khai. Chương tiếp theo trình bày cách các thành phần này được ghép thành kiến trúc hệ thống hoàn chỉnh, cùng với kết quả xây dựng, kiểm thử và đánh giá.
+Chương này đã trình bày các mô hình thị giác máy tính gọn nhẹ cho từng bài toán con, các kỹ thuật xử lý âm thanh nhẹ, cơ sở của việc đồng bộ đồng hồ, lưới thời gian chụp và kết hợp đa nguồn ở mức quyết định, các đại lượng đánh giá, các công nghệ web cho phép biến điện thoại thành camera phụ, trình duyệt khóa SEB và hạ tầng triển khai công khai. Chương tiếp theo trình bày cách các thành phần này được ghép thành kiến trúc hệ thống hoàn chỉnh, cùng với kết quả xây dựng, kiểm thử và đánh giá.
 
 \end{document}
