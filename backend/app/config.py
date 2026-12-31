@@ -55,20 +55,31 @@ class Settings(BaseSettings):
     ws_ticket_ttl_s: float = 60.0       # vé WebSocket camera chính
 
     # --- Thu nhận khung hình ---
-    ring_seconds: float = 12.0          # độ dài ring buffer mỗi camera (giây)
+    # Độ dài ring buffer mỗi camera (giây): đủ cho đoạn bằng chứng cộng thời gian chờ camera chậm (sync_max_wait_s)
+    ring_seconds: float = 20.0
     capture_hz: float | None = None     # tần số lưới chụp phía client; bỏ trống = pipeline_hz
     # Sai lệch tối đa khi ghép khung 2 camera; bỏ trống = nửa chu kỳ lưới chụp (P/2).
     sync_tolerance_ms: float | None = None
     stale_ms: float = 2000.0            # camera coi như mất kết nối nếu không có khung mới
+    # Một camera tới chậm hơn camera kia: chờ khung cùng mốc ít nhất / nhiều nhất bấy nhiêu giây rồi mới phân tích
+    # thiếu góc (mức chờ tự tăng theo độ trễ đo được). Hai camera cùng tới thì không chờ.
+    sync_wait_s: float = 0.5
+    sync_max_wait_s: float = 6.0
+    # Không nhận được khung nào quá mức này khi đang thi -> ghi sự kiện CAMERA_LOST
+    camera_lost_event_s: float = 5.0
 
-    # Webcam chính / camera phụ bắt buộc / micro mất tín hiệu liên tục quá mức này -> tự tạm dừng bài thi
+    # Webcam chính / camera phụ bắt buộc / micro mất tín hiệu liên tục quá mức này -> tự tạm dừng bài thi.
+    # `device_lost_pause_s`: thiết bị bị rút / trang camera bị đóng; `network_lost_pause_s`: rớt mạng.
     device_lost_pause_s: float = 5.0
+    network_lost_pause_s: float = 15.0
 
     # --- Pipeline ---
     pipeline_hz: float = 5.0            # tần suất vòng xử lý chính
-    face_every: int = 1                 # chạy YuNet mỗi N vòng
+    # Quá tải thì YOLO, tay và mặt ở camera phụ tự giãn gấp đôi (cv/analyzer.py::LoadGovernor)
+    face_every: int = 1                 # chạy YuNet mỗi N vòng (webcam)
+    face_side_every: int = 2            # như trên, camera phụ
     headpose_every: int = 1
-    hands_every: int = 1
+    hands_every: int = 1                # chỉ camera phụ
     yolo_every: int = 3
     face_blendshapes: bool = True       # bật blendshapes của Face Landmarker (hướng nhìn mắt, miệng)
     verify_interval_s: float = 20.0     # xác thực khuôn mặt định kỳ

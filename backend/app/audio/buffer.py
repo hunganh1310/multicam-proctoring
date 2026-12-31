@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..streaming.frames import sane_ts
 from .codec import mulaw_decode, mulaw_encode
 
 # Cùng header với gói khung hình (`<4sIdHH`, 20 byte) nhưng magic khác:
@@ -65,7 +66,7 @@ def parse_audio_packet(data: bytes, recv_ts: float | None = None) -> AudioChunk:
     recv = recv_ts if recv_ts is not None else time.time()
     dur = len(pcm) / float(rate)
     ts = ts_ms / 1000.0 if ts_ms > 0 else recv - dur
-    if abs(ts - recv) > 5.0:  # client chưa đồng bộ đồng hồ -> dùng thời điểm nhận
+    if not sane_ts(ts, recv):  # client chưa đồng bộ đồng hồ -> dùng thời điểm nhận
         ts = recv - dur
     return AudioChunk(seq, ts, recv, pcm, rate)
 

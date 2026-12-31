@@ -105,9 +105,10 @@ Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1*
 - [x] Màn hình đồng ý: bỏ "giọng đọc", sửa dấu cách.
 - [x] Chốt phiên bản thư viện (`requirements.txt`, `Dockerfile`). Bản không chốt kéo mediapipe 1.5.0 và báo nhầm tay 2 lần trong cùng kịch bản; bản chốt (1.2.3) không báo nhầm.
 - [x] Build image + chạy `docker-compose.prod.yml` thật (Docker Desktop, Caddy cert nội bộ, trang tĩnh khác origin): đủ 6 cảnh báo của kịch bản giả lập (ABSENT, MULTI_PERSON, PHONE, BOOK, LOUD_NOISE, OTHER_VOICE), không thừa, có ảnh/clip/WAV; thêm CAMERA_LOST khi đóng điện thoại. `backup.sh` và lệnh đổi mật khẩu trong `DEPLOY.md` chạy đúng.
-- [x] `DEPLOY.md` ở gốc repo: hướng dẫn AWS + Vercel từng bước, có bảng số thí sinh theo số CPU (khoảng 4 thí sinh cùng lúc; 8 CPU không giúp thêm vì dùng chung mô hình).
-- [ ] Báo cáo: bỏ phần chỉ số, đổi ca 11 thành "Đạt", cập nhật luật tay và 86 test. **Chờ đồng bộ với bản người dùng đang sửa trên Overleaf** rồi mới sửa `report/`.
-- [ ] Người dùng: tạo AWS/Vercel theo `DEPLOY.md`; thử SEB thật, micro thật, điện thoại thật.
+- [x] `DEPLOY.md` ở gốc repo (đã xoá sau khi triển khai xong, còn trong git ở commit 7ab0535): hướng dẫn AWS + Vercel từng bước, có bảng số thí sinh theo số CPU (khoảng 4 thí sinh cùng lúc; 8 CPU không giúp thêm vì dùng chung mô hình).
+- [x] Báo cáo: bỏ phần chỉ số, đổi ca 11 thành "Đạt", cập nhật luật và số test. Sửa thẳng `report/` ngày 29/12/2026 (người dùng: không cần đồng bộ Overleaf nữa), xem Đợt 9.
+- [x] Người dùng tạo AWS/Vercel và triển khai xong (`/api/health` trả `models_ready: true` ngày 25/12/2026).
+- [ ] Người dùng: thử SEB thật, micro thật, điện thoại thật.
 
 ## Đợt 6 — Quản lý thí sinh (người dùng yêu cầu 25/12/2026)
 
@@ -121,7 +122,32 @@ Quyết định của người dùng: **bỏ các chỉ số đánh giá P/R/F1*
 - [x] Giám thị tạm dừng / tiếp tục bất kỳ thí sinh nào (khung bằng chứng, khung trực tiếp, ô Monitor), không cần lý do hay xác nhận. "Kết thúc bài thi" chỉ hiện khi đang tạm dừng.
 - [x] Mất webcam, camera phụ bắt buộc hoặc micro > 5 s (`PROCTOR_DEVICE_LOST_PAUSE_S`) → tự tạm dừng, chỉ giám thị cho tiếp tục. Thí sinh thấy lý do và cách khắc phục mỗi lần dừng.
 - [ ] Người dùng: thử rút dây webcam USB thật, iPhone (Safari), SEB thật.
-- [ ] Báo cáo: bỏ mép bàn và 3 luật ở Chương 5, sửa cách đặt camera ở Phụ lục B, thêm tạm dừng/tiếp tục. Chờ đồng bộ Overleaf như Đợt 5.
+- [x] Báo cáo: bỏ mép bàn và 3 luật ở Chương 5, sửa cách đặt camera ở Phụ lục B, thêm tạm dừng/tiếp tục (29/12/2026).
+
+## Đợt 8 — Mạng yếu, giảm tải model, gọn giao diện giám thị (người dùng yêu cầu 27/12/2026, chọn "gói 2")
+
+- [x] Ghép hai camera có độ trễ khác nhau (`sync.py`), mất một camera vẫn phân tích camera còn lại; khoảng trống do mạng chỉ tính 0,5 s vào thời gian vi phạm (`engine.py`).
+- [x] Client bỏ mốc theo `ack` của server, không dồn hình cũ; mỗi giám thị một hàng gửi riêng (`outbox.py`), lưới nhận ảnh thu nhỏ và trạng thái rút gọn.
+- [x] Rớt mạng 15 s, rút thiết bị / đóng trang 5 s mới tự tạm dừng.
+- [x] YOLO chạy ONNX Runtime, chỉ người / điện thoại / sách (cùng kết quả với PyTorch trên 52 ảnh); nhận diện tay chỉ ở camera phụ; tự giãn lịch khi quá tải.
+- [x] Trang giám thị: ô gọn, nhật ký mới nhất ở trên cùng, gộp cảnh báo trùng, số liệu kỹ thuật thu gọn, ảnh và video chỉ tải khi bấm.
+- Kiểm chứng: 188 test; `npm run build`; `simulate_client.py` qua `scripts/weak_network_proxy.py --kbps 450 --delay 60 --jitter 200 --stall 12:3`, cũ → mới: đủ 2 góc 66 % → 81 %, trễ xử lý trung bình 1417 → 883 ms, trễ hàng gửi giám thị 4659 → 890 ms, sự kiện mất camera/micro giả 10 → 0; trang giám thị mở bằng Edge headless. Video thử là ảnh tĩnh ghép, chưa phải người thật.
+- [ ] Build lại image Docker (đổi `requirements.txt`, `download_models.py` xuất ONNX) rồi triển khai backend và frontend cùng lúc.
+- [ ] Người dùng: thử mạng yếu thật với webcam + điện thoại.
+- [ ] Nhận diện giấy rời: cần dữ liệu tự quay để huấn luyện, người dùng hoãn.
+- [x] Luật PHONE có thể báo từ một lần YOLO nhận nhầm (sửa ở Đợt 9).
+- [x] Báo cáo Chương 5: cách ghép khung, luật khoảng trống, ngưỡng tin timestamp, YOLO ONNX 3 lớp (29/12/2026).
+
+## Đợt 9 — Sửa lỗi sau review toàn hệ thống (người dùng yêu cầu 29/12/2026)
+
+- [x] Ảnh hỏng ở một camera tắt nhận diện cả hai; giờ chụp đứng yên làm server ngừng phân tích: nay tính là mất camera (cảnh báo sau 5 s, tạm dừng sau 15 s) — `test_monitoring_gaps.py`.
+- [x] Lưu câu hỏi khi đã có người thi xoá hết đáp án: nay 409. Xoá ca thi khi đang có người thi: 409; xoá xong không còn bộ xử lý / file cũ cho lượt thi trùng id — `test_api.py`.
+- [x] Xác thực mặt không còn chặn event loop — `test_api.py`, đo lại bằng script.
+- [x] Cảnh báo chỉ phát khi vòng hiện tại còn thấy dấu hiệu; webcam thấy mặt thì không báo ABSENT vì camera phụ, đổi thành `SIDE_NO_VIEW` (low, 15 s) — `test_risk_engine.py`.
+- [x] Luật mới `FACE_HIDDEN` (medium, 8 s): webcam thấy người nhưng không thấy mặt.
+- [ ] Trước khi thi thật (đã phát hiện, chưa sửa): token điện thoại dùng lại được; một tài khoản nhiều máy; ảnh JPEG nén quá lớn; tư thế chuẩn lấy trong 2 s đầu dễ bị lệch; khuôn mặt tự đăng ký; ảnh khuôn mặt không tự xoá; mở camera trước khi đồng ý; đáp án chưa gửi mất khi tải lại trang; hết giờ mà client im lặng thì không tự nộp.
+- [x] Báo cáo: cập nhật Chương 1–6, phụ lục, 7 ảnh giao diện theo Đợt 5–9 (29/12/2026). Số liệu đo lại trên laptop: hiệu năng, chịu tải tới 16 thí sinh, YOLO ONNX so với PyTorch, 9 loại cảnh báo đúng một lần trên server thật với thí sinh giả lập. Kiểm chứng: texcheck OK, biên dịch thử bằng TinyTeX 110 trang không lỗi; còn 9 `\TODO` chờ thiết bị thật, thông số AWS và học hàm GVHD.
+- [ ] Người dùng: thử `FACE_HIDDEN` với người thật (viết nháp cúi sâu, đeo khẩu trang, thiếu sáng).
 
 ## Đợt 1 — Hệ thống cơ bản + báo cáo (xong 27/11/2026)
 - [x] Hệ thống 2 camera end-to-end, 16 test, báo cáo đủ chương (còn 34 `\TODO` chờ số liệu thật).

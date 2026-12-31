@@ -1,0 +1,12 @@
+[
+  {"text": "Mã trạng thái HTTP 404 có nghĩa là gì?", "options": ["Yêu cầu thành công", "Không tìm thấy tài nguyên", "Máy chủ gặp lỗi nội bộ", "Chưa được cấp quyền truy cập"], "correct_index": 1},
+  {"text": "Dịch vụ nào tự động cấp phát địa chỉ IP cho thiết bị trong mạng?", "options": ["DNS", "FTP", "SMTP", "DHCP"], "correct_index": 3},
+  {"text": "Cấu trúc dữ liệu nào hoạt động theo nguyên tắc FIFO (vào trước ra trước)?", "options": ["Hàng đợi (Queue)", "Ngăn xếp (Stack)", "Cây nhị phân", "Bảng băm"], "correct_index": 0},
+  {"text": "Số thập lục phân 1F có giá trị thập phân là bao nhiêu?", "options": ["16", "25", "31", "32"], "correct_index": 2},
+  {"text": "Trong SQL, mệnh đề nào dùng để lọc các nhóm sau khi GROUP BY?", "options": ["WHERE", "HAVING", "ORDER BY", "DISTINCT"], "correct_index": 1},
+  {"text": "Bộ nhớ nào mất dữ liệu khi tắt nguồn máy tính?", "options": ["RAM", "ROM", "Ổ SSD", "Ổ cứng HDD"], "correct_index": 0},
+  {"text": "Lệnh Linux nào dùng để liệt kê các tệp trong thư mục?", "options": ["cd", "pwd", "rm", "ls"], "correct_index": 3},
+  {"text": "Trong Python, kết quả của biểu thức 7 // 2 là gì?", "options": ["3.5", "4", "3", "1"], "correct_index": 2},
+  {"text": "Hệ mã hoá nào dùng cặp khoá công khai và khoá bí mật?", "options": ["RSA", "AES", "DES", "RC4"], "correct_index": 0},
+  {"text": "Mạng con IPv4 có tiền tố /24 dùng được tối đa bao nhiêu địa chỉ cho thiết bị?", "options": ["24", "128", "256", "254"], "correct_index": 3}
+]

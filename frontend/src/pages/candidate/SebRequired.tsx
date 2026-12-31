@@ -6,7 +6,7 @@ export const SEB_DOWNLOAD_URL = 'https://safeexambrowser.org/download_en.html'
 export default function SebRequired({ onBack }: { onBack: () => void }) {
   const running = inSeb()
   return (
-    <div className="panel" style={{ maxWidth: 760, margin: '0 auto' }}>
+    <div className="panel narrow">
       <h1>Cần mở bài thi bằng Safe Exam Browser</h1>
       {running ? (
         <p className="error">

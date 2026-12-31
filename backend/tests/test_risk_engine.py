@@ -4,7 +4,7 @@ import pytest
 from app.cv.analyzer import derive_features
 from app.cv.types import CameraObservation, Hand, HeadPose, ObjDet
 from app.risk.engine import RiskEngine, level_of
-from app.risk.rules import RULES_BY_TYPE, Context, ev_look_away, ev_look_down, label_of
+from app.risk.rules import RULES_BY_TYPE, Context, ev_face_hidden, ev_look_away, ev_look_down, label_of
 from app.streaming.sync import MAIN, SIDE
 
 
@@ -288,3 +288,102 @@ def test_held_phone_or_book_still_alerts(cls, typ):
     e, feats = _run_raw([_hand(290, 300)], [ObjDet(cls, 0.8, (300, 310, 350, 370))])
     assert feats["holding_object"] is True
     assert _types(e) == [typ] and e.alerts[0].multi_view
+
+
+# ---------------------------------------------------------------- khoảng trống do mất mạng
+def test_unobserved_hole_is_not_violation_time():
+    phone = {**PRESENT, "phone": 0.8}
+    e = RiskEngine()
+    for ts in (1000.0, 1004.0, 1008.0):                                  # mỗi lần chỉ thoáng thấy, ở giữa mất mạng
+        e.update(ts, obs(ts, phone, None))
+    assert e.alerts == []
+    run(e, [(phone, None)] * 9, t=1008.2)                                # thấy liên tục thật thì vẫn báo
+    assert [(a.type, a.start_ts) for a in e.alerts] == [("PHONE", 1007.0)]  # 2 khoảng trống chỉ tính 0,5 s mỗi lần
+
+
+@pytest.mark.parametrize("step", [1.0, 1.4, 3.0, 4.8])
+def test_sparse_frames_still_raise_alerts(step):
+    """Khung rất thưa (mạng yếu, cố ý bóp băng thông) không được làm luật im lặng."""
+    seen = {**PRESENT, "person_present": False, "face_present": False, "phone": 0.8}
+    e = RiskEngine()
+    run(e, [(seen, None)] * int(120 / step), hz=1 / step)
+    assert {"PHONE", "ABSENT"} <= {a.type for a in e.alerts}
+    e = RiskEngine()                                                     # lúc thấy lúc không thì không báo
+    run(e, [(seen, None), (PRESENT, None)] * int(60 / step), hz=1 / step)
+    assert step < 3 or not e.alerts                                      # nhịp nhanh hơn vẫn nằm trong `gap` của luật
+
+
+def test_hole_does_not_repeat_running_alert():
+    absent = {**PRESENT, "person_present": False, "face_present": False}
+    e = RiskEngine()
+    t = run(e, [(absent, None)] * 30)
+    assert len(e.alerts) == 1
+    run(e, [(absent, None)] * 40, t=t + 4)
+    assert len(e.alerts) == 1 and e.alerts[0].end_ts is None
+
+
+# ---------------------------------------------------------------- cảnh báo từ dấu hiệu thoáng qua
+def test_single_yolo_glitch_does_not_alert():
+    """Một lần YOLO nhận nhầm được giữ lại vài vòng: cảnh báo từng phát ra khi hình đã hết dấu hiệu."""
+    phone = {**PRESENT, "phone": 0.45}
+    for held in (1, 3, 6):                                               # 6 vòng: lịch đã giãn gấp đôi vì quá tải
+        for side in (None, PRESENT):
+            e = RiskEngine()
+            run(e, [(PRESENT, side)] * 10 + [(phone, side)] * held + [(PRESENT, side)] * 30)
+            assert e.alerts == [], (held, side)
+    e = RiskEngine()                                                     # điện thoại thật: thấy lại ở lần chạy sau thì vẫn báo
+    run(e, [(phone, None)] * 3 + [(PRESENT, None)] * 3 + [(phone, None)] * 3)
+    assert _types(e) == ["PHONE"]
+
+
+# ---------------------------------------------------------------- camera phụ đặt sai hướng
+def test_side_camera_not_seeing_candidate_is_not_absent():
+    """Webcam thấy rõ mặt: từng báo "vắng mặt" mức cao sau 15 s."""
+    empty = {**PRESENT, "person_present": False, "face_present": False, "n_people": 0}
+    e = _engine()
+    t = run(e, [(STRAIGHT, empty)] * 70)                                 # 14 s
+    assert e.alerts == []
+    t = run(e, [(STRAIGHT, empty)] * 80, t=t)
+    assert [(a.type, a.severity) for a in e.alerts] == [("SIDE_NO_VIEW", "low")]
+    run(e, [(empty, empty)] * 20, t=t)                                   # rời khỏi cả hai camera thì vẫn báo nhanh
+    assert _types(e) == ["SIDE_NO_VIEW", "ABSENT"] and e.alerts[1].multi_view
+
+
+def test_absent_still_reported_from_side_when_webcam_is_lost():
+    e = _engine()
+    run(e, [(None, {**PRESENT, "person_present": False, "face_present": False})] * 30)
+    assert _types(e) == ["ABSENT"]
+
+
+# ---------------------------------------------------------------- FACE_HIDDEN
+HIDDEN = {**PRESENT, "face_present": False, "yaw": None, "pitch": None, "yaw_eff": None, "pitch_eff": None}
+
+
+@pytest.mark.parametrize("side", [None, PRESENT, {**PRESENT, "face_present": False}])
+def test_face_hidden_alerts_after_eight_seconds(side):
+    e = _engine()
+    t = run(e, [(HIDDEN, side)] * 40)                                    # 7,8 s
+    assert e.alerts == []
+    t = run(e, [(HIDDEN, side)] * 300, t=t)
+    assert [(a.type, a.severity, a.cameras) for a in e.alerts] == [("FACE_HIDDEN", "medium", [MAIN])]
+    run(e, [(STRAIGHT, side)] * 10, t=t)
+    assert e.alerts[0].end_ts is not None
+
+
+def test_face_hidden_tolerates_flicker_but_not_real_return():
+    e = _engine()
+    run(e, ([(HIDDEN, None)] * 12 + [(STRAIGHT, None)] * 2) * 4)         # bộ dò thoáng thấy mặt 0,4 s
+    assert _types(e) == ["FACE_HIDDEN"]
+    e = _engine()
+    run(e, ([(HIDDEN, None)] * 25 + [(STRAIGHT, None)] * 15) * 4)        # cúi 5 s rồi ngẩng 3 s, lặp lại
+    assert e.alerts == []
+
+
+def test_face_hidden_needs_person_and_no_face_from_any_model():
+    ctx = Context()
+    def ev(main):
+        return ev_face_hidden(obs(1.0, main, PRESENT), ctx)
+    assert ev(HIDDEN) == {MAIN: True}
+    assert ev({**HIDDEN, "yaw": 50.0}) == {MAIN: False}                  # YuNet sót, Face Landmarker vẫn thấy mặt
+    assert ev({**HIDDEN, "person_present": False}) == {MAIN: None}       # không thấy ai: để ABSENT xét
+    assert ev(None) == {}                                                # mất webcam: không biết

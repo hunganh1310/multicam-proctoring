@@ -15,8 +15,8 @@ export function raiseLevel(cur: AlertLevel | undefined, severity: string): Alert
 export function StatusLight({ level = 'green', withText = true }: { level?: AlertLevel; withText?: boolean }) {
   return (
     <span className={'light ' + level} title={TEXT[level]}>
-      <span className="dot" />
-      {withText && TEXT[level]}
+      <span className="dot" aria-hidden="true" />
+      {withText ? TEXT[level] : <span className="sr-only">{TEXT[level]}</span>}
     </span>
   )
 }

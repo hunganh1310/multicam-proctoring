@@ -1,5 +1,6 @@
 // Màn hình đồng ý ghi hình + thu âm: bước đầu tiên của lượt thi, trước khi bật camera và micro.
 import { useEffect, useState } from 'react'
+import { Notice } from '../../components/Notice'
 import { api } from '../../lib/api'
 
 interface Props {
@@ -34,7 +35,7 @@ export default function Consent({ attemptId, examTitle, requireSide, onDone, onC
   }
 
   return (
-    <div className="panel" style={{ maxWidth: 760, margin: '0 auto' }}>
+    <div className="panel narrow">
       <h1>Đồng ý ghi hình và thu âm trong khi thi</h1>
       {examTitle && <p className="muted">Ca thi: {examTitle}</p>}
       <p>Trước khi kiểm tra thiết bị, vui lòng đọc kỹ cách hệ thống thu và xử lý hình ảnh, âm thanh của bạn:</p>
@@ -65,11 +66,11 @@ export default function Consent({ attemptId, examTitle, requireSide, onDone, onC
         <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
         <span>Tôi đã đọc và đồng ý cho hệ thống ghi hình bằng hai camera, thu âm bằng micro và xử lý dữ liệu như trên trong suốt buổi thi.</span>
       </label>
-      {err && <p className="error">{err}</p>}
-      <div className="row" style={{ marginTop: 12 }}>
+      <Notice error={err} />
+      <div className="row" style={{ marginBottom: 12 }}>
         <button className="ghost" onClick={onCancel} disabled={busy}>Không đồng ý, quay lại</button>
         <span className="spacer" />
-        <button onClick={agree} disabled={!checked || busy}>Đồng ý và tiếp tục</button>
+        <button onClick={agree} disabled={!checked || busy}>{busy ? 'Đang gửi…' : 'Đồng ý và tiếp tục'}</button>
       </div>
       <p className="muted">Nếu không đồng ý, bạn không thể tham gia ca thi trực tuyến này; hãy liên hệ đơn vị tổ chức thi.</p>
     </div>

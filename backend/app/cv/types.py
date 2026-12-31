@@ -71,6 +71,7 @@ class CameraObservation:
     fresh: set[str] = field(default_factory=set)
     # Vòng (tick) chạy gần nhất của từng module, phục vụ lịch chạy theo tần suất
     last_run: dict[str, int] = field(default_factory=dict)
+    run_ts: dict[str, float] = field(default_factory=dict)  # như last_run nhưng là timestamp của khung đã chạy
     # Các đặc trưng suy diễn (được điền bởi analyzer.derive_features)
     feats: dict[str, float | bool | int | None] = field(default_factory=dict)
     # Lịch sử ngắn (ts, jawOpen) của camera chính để suy ra `mouth_moving`

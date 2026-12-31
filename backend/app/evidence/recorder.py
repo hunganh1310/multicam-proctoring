@@ -95,10 +95,10 @@ class EvidenceRecorder:
         imgs = []
         for cam in ("main", "side"):
             f = frames.get(cam)
-            if f is None:
+            try:
+                imgs.append(None if f is None else annotate(f.image, obs.get(cam), cam))
+            except ValueError:  # ảnh hỏng ở một camera không được làm mất bằng chứng của camera kia
                 imgs.append(None)
-                continue
-            imgs.append(annotate(f.image, obs.get(cam), cam))
         img = compose(imgs)
         if note:
             hh = 22
@@ -158,7 +158,10 @@ class EvidenceRecorder:
             for c in cams:
                 lst = frames_by_cam[c]
                 best = min(lst, key=lambda f: abs(f.ts - t)) if lst else None
-                imgs.append(best.image if best is not None and abs(best.ts - t) < 0.5 else None)
+                try:
+                    imgs.append(best.peek() if best is not None and abs(best.ts - t) < 0.5 else None)
+                except ValueError:
+                    imgs.append(None)
             if any(im is not None for im in imgs):
                 frame = compose(imgs, 300)
                 cv2.putText(frame, time.strftime("%H:%M:%S", time.localtime(t)) + f".{int((t % 1) * 10)}",

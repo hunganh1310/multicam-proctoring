@@ -1,6 +1,9 @@
 // Quản lý tài khoản thí sinh: thêm, tìm, sửa, đặt lại mật khẩu, tải ảnh tham chiếu, xóa.
 import { FormEvent, KeyboardEvent, useEffect, useState } from 'react'
 import { api, ApiError, Candidate, uploadBlob } from '../../lib/api'
+import { useConfirm } from '../../components/ConfirmDialog'
+import { canAutoFocus } from '../../components/Field'
+import { Notice } from '../../components/Notice'
 import { cleanUsername, fullNameProblem, newCandidateProblem, passwordProblem } from '../../lib/candidateRules'
 
 const EMPTY = { full_name: '', username: '', password: '' }
@@ -22,6 +25,8 @@ export default function Candidates() {
   const [busyId, setBusyId] = useState<number>()
   // Kết quả thao tác hiện ngay tại dòng của thí sinh, không bị khuất khi danh sách dài
   const [note, setNote] = useState<{ id: number; ok: boolean; text: string }>()
+
+  const { ask, dialog } = useConfirm()
 
   const load = () => {
     setLoadErr('')
@@ -73,10 +78,13 @@ export default function Candidates() {
     })
   }
 
-  function remove(c: Candidate) {
+  async function remove(c: Candidate) {
     const who = c.full_name ? `${c.full_name} (${c.username})` : c.username
     const attempts = c.n_attempts > 0 ? ` của ${c.n_attempts} lượt thi` : ''
-    if (!confirm(`Xóa thí sinh ${who}?\n\nToàn bộ bài làm, cảnh báo và ảnh/video bằng chứng${attempts} sẽ bị xóa. Không thể khôi phục.`)) return
+    if (!await ask({
+      title: `Xóa thí sinh ${who}?`, confirm: 'Xóa thí sinh', danger: true,
+      body: `Toàn bộ bài làm, cảnh báo và ảnh/video bằng chứng${attempts} sẽ bị xóa. Không thể khôi phục.`,
+    })) return
     run(c.id, async () => {
       await api(`/api/candidates/${c.id}`, { method: 'DELETE' })
       setList((l) => l?.filter((x) => x.id !== c.id))
@@ -95,23 +103,23 @@ export default function Candidates() {
 
   return (
     <div>
+      <div className="page-head"><h1>Thí sinh</h1>{list && <span className="muted num">{list.length} tài khoản</span>}</div>
       <div className="panel">
-        <h1>Thí sinh{list && ` (${list.length})`}</h1>
         <form className="row" onSubmit={add}>
-          <input placeholder="Họ tên" aria-label="Họ tên" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+          <input name="full_name" placeholder="Họ tên" aria-label="Họ tên" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })}
             autoComplete="off" style={{ flex: 1, minWidth: 180 }} />
-          <input placeholder="Tên đăng nhập" aria-label="Tên đăng nhập" value={form.username} onChange={(e) => setForm({ ...form, username: cleanUsername(e.target.value) })}
+          <input name="new_username" placeholder="Tên đăng nhập" aria-label="Tên đăng nhập" value={form.username} onChange={(e) => setForm({ ...form, username: cleanUsername(e.target.value) })}
             autoComplete="off" spellCheck={false} style={{ flex: 1, minWidth: 150 }} />
-          <input placeholder="Mật khẩu (từ 6 ký tự)" aria-label="Mật khẩu" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
+          <input name="new_password" placeholder="Mật khẩu (từ 6 ký tự)" aria-label="Mật khẩu" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
             autoComplete="off" spellCheck={false} style={{ flex: 1, minWidth: 150 }} />
-          <button type="submit" disabled={adding}>{adding ? 'Đang thêm…' : '+ Thêm thí sinh'}</button>
+          <button type="submit" disabled={adding}>{adding ? 'Đang thêm…' : 'Thêm thí sinh'}</button>
         </form>
-        {formMsg && <p className={formMsg.ok ? 'success' : 'error'}>{formMsg.text}</p>}
+        <Notice error={formMsg && !formMsg.ok && formMsg.text} ok={formMsg?.text} />
       </div>
 
       <div className="panel">
         {loadErr && (
-          <div className="row" style={{ marginBottom: 12 }}>
+          <div className="row" role="alert" style={{ marginBottom: 12 }}>
             <span className="error">Không tải được danh sách thí sinh: {loadErr}</span>
             <button className="small ghost" onClick={load}>Thử lại</button>
           </div>
@@ -120,11 +128,11 @@ export default function Candidates() {
         {list && !list.length && <p className="muted">Chưa có thí sinh nào. Thêm thí sinh bằng biểu mẫu phía trên, hoặc để thí sinh tự đăng ký ở trang đăng nhập.</p>}
         {list && list.length > 0 && (
           <>
-            <input type="search" placeholder="Tìm theo tên đăng nhập hoặc họ tên" aria-label="Tìm thí sinh" value={query}
+            <input type="search" placeholder="Tìm theo tên đăng nhập hoặc họ tên…" autoComplete="off" aria-label="Tìm thí sinh" value={query}
               onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: 360, marginBottom: 12 }} />
-            <div style={{ overflowX: 'auto' }}>
+            <div className="scroll-x">
               <table>
-                <thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Ảnh tham chiếu</th><th>Số ca thi</th><th>Trạng thái</th><th>Ngày tạo</th><th></th></tr></thead>
+                <thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Ảnh tham chiếu</th><th>Số ca thi</th><th>Trạng thái</th><th>Ngày tạo</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
                 <tbody>
                   {shown.map((c) => {
                     const ed = edit?.id === c.id ? edit : undefined
@@ -135,7 +143,7 @@ export default function Candidates() {
                           {ed ? (
                             <div style={{ minWidth: 200 }}>
                               <input value={ed.full_name} onChange={(e) => setEdit({ ...ed, full_name: e.target.value })} onKeyDown={editKeys}
-                                placeholder="Họ tên" aria-label="Họ tên" autoFocus autoComplete="off" style={{ marginBottom: 6 }} />
+                                placeholder="Họ tên" aria-label="Họ tên" autoFocus={canAutoFocus()} autoComplete="off" style={{ marginBottom: 6 }} />
                               <input value={ed.password} onChange={(e) => setEdit({ ...ed, password: e.target.value })} onKeyDown={editKeys}
                                 placeholder="Mật khẩu mới (để trống = giữ nguyên)" aria-label="Mật khẩu mới" autoComplete="off" spellCheck={false} />
                             </div>
@@ -144,9 +152,9 @@ export default function Candidates() {
                         <td>
                           <div className="row">
                             {c.has_face ? <span className="badge ok">Đã có</span> : <span className="badge">Chưa có</span>}
-                            <label className="muted" style={{ cursor: busy ? 'not-allowed' : 'pointer', margin: 0 }}>
+                            <label className={'file file-link' + (busy ? ' disabled' : '')}>
                               {c.has_face ? 'Thay ảnh…' : 'Tải ảnh…'}
-                              <input type="file" accept="image/*" hidden disabled={busy} onChange={(e) => {
+                              <input type="file" className="sr-only" aria-label={`${c.has_face ? 'Thay' : 'Tải'} ảnh tham chiếu của ${c.username}`} accept="image/*" disabled={busy} onChange={(e) => {
                                 const f = e.target.files?.[0]
                                 e.target.value = '' // cho phép chọn lại đúng file vừa lỗi
                                 if (f) uploadPhoto(c.id, f)
@@ -167,24 +175,25 @@ export default function Candidates() {
                             ) : (
                               <>
                                 <button className="small ghost" disabled={busy} onClick={() => { setEdit({ id: c.id, full_name: c.full_name, password: '' }); setNote(undefined) }}>Sửa</button>
-                                <button className="small danger" disabled={busy || c.in_progress} onClick={() => remove(c)}
+                                <button className="small ghost danger" disabled={busy || c.in_progress} onClick={() => remove(c)}
                                   title={c.in_progress ? 'Thí sinh đang làm bài: tạm dừng rồi kết thúc bài thi trước khi xóa' : undefined}>Xóa</button>
                               </>
                             )}
                           </div>
                           {busyId === c.id && <div className="muted">Đang xử lý…</div>}
-                          {note?.id === c.id && <div className={note.ok ? 'success' : 'error'}>{note.text}</div>}
+                          {note?.id === c.id && <div role="alert" className={note.ok ? 'success' : 'error'}>{note.text}</div>}
                         </td>
                       </tr>
                     )
                   })}
-                  {!shown.length && <tr><td colSpan={7} className="muted">Không tìm thấy thí sinh khớp với "{query.trim()}".</td></tr>}
+                  {!shown.length && <tr><td colSpan={7} className="muted">Không tìm thấy thí sinh khớp với “{query.trim()}”.</td></tr>}
                 </tbody>
               </table>
             </div>
           </>
         )}
       </div>
+      {dialog}
     </div>
   )
 }

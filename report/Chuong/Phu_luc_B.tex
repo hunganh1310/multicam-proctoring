@@ -4,7 +4,7 @@
 \section{Cài đặt và chạy hệ thống}
 Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn được tổ chức thành thư mục \texttt{backend} (máy chủ, mô hình, công cụ đánh giá), \texttt{frontend} (giao diện), \texttt{deploy} (cấu hình Caddy, tập lệnh triển khai) và \texttt{report} (quyển đồ án).
 
-\textbf{Chạy trực tiếp để phát triển.} Tại thư mục \texttt{backend}: tạo môi trường ảo và cài thư viện theo \texttt{requirements.txt}; chạy \texttt{scripts/download\_models.py} để tải năm tệp mô hình (YuNet, SFace, Face Landmarker, Hand Landmarker, YOLO11n); chạy \texttt{python -m app.seed} để tạo tài khoản giám thị, thí sinh và ca thi mẫu. Tại thư mục \texttt{frontend}: chạy \texttt{npm install} và \texttt{npm run build}. Cuối cùng chạy \texttt{python run.py} tại \texttt{backend}; máy chủ tự sinh chứng chỉ HTTPS (do một CA nội bộ ký) cho địa chỉ IP mạng cục bộ và in ra địa chỉ truy cập. Khi phát triển có thể đặt \texttt{PROCTOR\_SEB\_ENFORCE=false} để thử bằng trình duyệt thường.
+\textbf{Chạy trực tiếp để phát triển.} Tại thư mục \texttt{backend}: tạo môi trường ảo và cài thư viện theo \texttt{requirements.txt}; chạy \texttt{scripts/download\_models.py} để tải năm tệp mô hình (YuNet, SFace, Face Landmarker, Hand Landmarker, YOLO11n) và xuất YOLO11n sang ONNX; chạy \texttt{python -m app.seed} để tạo tài khoản giám thị, thí sinh và ca thi mẫu. Tại thư mục \texttt{frontend}: chạy \texttt{npm install} và \texttt{npm run build}. Cuối cùng chạy \texttt{python run.py} tại \texttt{backend}; máy chủ tự sinh chứng chỉ HTTPS (do một CA nội bộ ký) cho địa chỉ IP mạng cục bộ và in ra địa chỉ truy cập. Khi phát triển có thể đặt \texttt{PROCTOR\_SEB\_ENFORCE=false} để thử bằng trình duyệt thường.
 
 \textbf{Chế độ dự phòng trong mạng cục bộ.} Sao chép \texttt{.env.example} thành \texttt{.env}, điền \texttt{HOST\_LAN\_IP} là địa chỉ IP mạng cục bộ của máy và \texttt{POSTGRES\_PASSWORD} là mật khẩu CSDL, rồi chạy lệnh \texttt{docker compose up -{}-build}; lệnh này khởi động hai dịch vụ là máy chủ và PostgreSQL~16. Điện thoại phải cùng mạng Wi-Fi với máy chủ. Để điện thoại không cảnh báo chứng chỉ, tải chứng chỉ CA nội bộ ở đường dẫn \texttt{/api/system/ca.cer} và cài làm chứng chỉ tin cậy; nếu không cài, chọn tiếp tục truy cập khi trình duyệt cảnh báo. Sau buổi thi nên gỡ chứng chỉ này khỏi điện thoại. Nếu tường lửa của hệ điều hành hỏi, cho phép ứng dụng trên mạng riêng.
 
@@ -30,6 +30,7 @@ Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn đư�
 \texttt{PROCTOR\_SEB\_ENFORCE} & \texttt{false} & \texttt{true} \\ \hline
 \texttt{PROCTOR\_EVIDENCE\_RETENTION\_DAYS} & 30 & 30 \\ \hline
 \texttt{PROCTOR\_CAPTURE\_HZ} & 5 & 5 \\ \hline
+\texttt{PROCTOR\_DEVICE\_LOST\_PAUSE\_S}, \texttt{PROCTOR\_NETWORK\_LOST\_PAUSE\_S} & 5; 15 & 5; 15 (giây mất thiết bị, mất mạng trước khi tự tạm dừng) \\ \hline
 \texttt{PROCTOR\_DATABASE\_URL} & rỗng (SQLite) & rỗng (SQLite); gói mạng cục bộ đặt sẵn PostgreSQL \\ \hline
 \texttt{PROCTOR\_ALLOW\_REGISTER} & \texttt{true} & \texttt{false} nếu giám thị tự tạo tài khoản cho thí sinh \\ \hline
 \texttt{API\_DOMAIN} (Caddy) & -- & \texttt{<EIP>.sslip.io} \\ \hline
@@ -39,10 +40,10 @@ Yêu cầu: Python 3.11, Node.js 20 trở lên; hoặc Docker. Mã nguồn đư�
 \label{tab:bien_moi_truong}
 \end{table}
 
-\textbf{Các tham số cấu hình khác} được đặt qua biến môi trường có tiền tố \texttt{PROCTOR\_}, ví dụ \texttt{PROCTOR\_PIPELINE\_HZ} (số vòng xử lý mỗi giây), \texttt{PROCTOR\_YOLO\_EVERY} (chu kỳ chạy YOLO), \texttt{PROCTOR\_VERIFY\_INTERVAL\_S} (chu kỳ xác thực lại), \texttt{PROCTOR\_SYNC\_TOLERANCE\_MS} (dung sai ghép khung, mặc định $P/2$), \texttt{PROCTOR\_DEVICE} (\texttt{cpu} hoặc \texttt{cuda:0}). Ngưỡng thời gian của các luật hình ảnh nằm trong tệp \texttt{backend/app/risk/rules.py}, ngưỡng của các luật âm thanh nằm trong \path{backend/app/audio/monitor.py}.
+\textbf{Các tham số cấu hình khác} được đặt qua biến môi trường có tiền tố \texttt{PROCTOR\_}, ví dụ \path{PROCTOR_PIPELINE_HZ} (số vòng xử lý mỗi giây), \path{PROCTOR_YOLO_EVERY} (chu kỳ chạy YOLO), \path{PROCTOR_VERIFY_INTERVAL_S} (chu kỳ xác thực lại), \path{PROCTOR_SYNC_TOLERANCE_MS} (dung sai ghép khung, mặc định $P/2$), \path{PROCTOR_SYNC_WAIT_S} và \path{PROCTOR_SYNC_MAX_WAIT_S} (thời gian chờ camera đến chậm, mặc định 0,5 và 6 giây), \path{PROCTOR_CAMERA_LOST_EVENT_S} (thời gian mất hình trước khi ghi sự kiện, mặc định 5 giây), \path{PROCTOR_DEVICE} (\texttt{cpu} hoặc \texttt{cuda:0}). Ngưỡng thời gian của các luật hình ảnh nằm trong tệp \texttt{backend/app/risk/rules.py}, ngưỡng của các luật âm thanh nằm trong \path{backend/app/audio/monitor.py}.
 
 \section{Thu thập và gán nhãn dữ liệu thử nghiệm}
-Bộ dữ liệu được thiết kế gồm 12 kịch bản (Bảng~\ref{tab:bo_kich_ban}), mỗi kịch bản dài khoảng 4 phút, quay đồng thời bằng webcam chính diện và điện thoại. Điện thoại được đặt ở \emph{cạnh ngắn của bàn}, cao hơn mặt bàn khoảng 30--50~cm (dùng giá đỡ hoặc chồng sách), hướng chéo xuống sao cho thấy được hai tay, mặt bàn và khoảng không gian giữa mép bàn và đùi; giữa các buổi quay, đổi điện thoại sang bên trái hoặc bên phải để dữ liệu không thiên về một phía. Cách thu được khuyến nghị là tạo một ca thi có bật ``Ghi toàn bộ khung hình'': máy chủ lưu mọi khung hình của hai camera kèm nhãn thời gian đã đồng bộ vào thư mục \texttt{data/recordings}. Công cụ \texttt{eval.kich\_ban} sinh lời nhắc và nhãn của mọi kịch bản từ một nguồn duy nhất, nên lời nhắc và nhãn luôn khớp nhau: lệnh \texttt{cue} đọc lời nhắc theo thời gian thực khi quay; mốc $t=0$ là một cái vỗ tay thấy được ở cả hai camera; sau khi quay, lệnh \texttt{preview} tạo video xem trước có in thời gian để đọc thời điểm vỗ tay, và lệnh \texttt{apply} dịch toàn bộ nhãn theo thời điểm đó. Người diễn lần lượt thực hiện các đoạn làm bài bình thường xen kẽ các hành vi trong Bảng~\ref{tab:kich_ban}, mỗi hành vi kéo dài khoảng 5--15 giây; các đoạn bình thường dễ gây nhầm cần được diễn với thời lượng tương đương hành vi gian lận để đo được báo động nhầm.
+Phần này mô tả quy trình chuẩn bị sẵn cho việc đánh giá trên người thật; dữ liệu \emph{chưa} được thu trong phạm vi đồ án và không số liệu nào trong báo cáo dựa trên nó. Bộ dữ liệu được thiết kế gồm 12 kịch bản, mỗi kịch bản dài khoảng 4 phút, quay đồng thời bằng webcam chính diện và điện thoại. Điện thoại được đặt ở \emph{bên cạnh thí sinh} (dùng giá đỡ hoặc chồng sách) sao cho thấy rõ đầu, thân và hai tay; giữa các buổi quay, đổi điện thoại sang bên trái hoặc bên phải để dữ liệu không thiên về một phía. Cách thu được khuyến nghị là tạo một ca thi có bật ``Ghi toàn bộ khung hình'': máy chủ lưu mọi khung hình của hai camera kèm nhãn thời gian đã đồng bộ vào thư mục \texttt{data/recordings}. Công cụ \texttt{eval.kich\_ban} sinh lời nhắc và nhãn của mọi kịch bản từ một nguồn duy nhất, nên lời nhắc và nhãn luôn khớp nhau: lệnh \texttt{cue} đọc lời nhắc theo thời gian thực khi quay; mốc $t=0$ là một cái vỗ tay thấy được ở cả hai camera; sau khi quay, lệnh \texttt{preview} tạo video xem trước có in thời gian để đọc thời điểm vỗ tay, và lệnh \texttt{apply} dịch toàn bộ nhãn theo thời điểm đó. Người diễn lần lượt thực hiện các đoạn làm bài bình thường xen kẽ các hành vi trong Bảng~\ref{tab:kich_ban}, mỗi hành vi kéo dài khoảng 5--15 giây; các đoạn bình thường dễ gây nhầm cần được diễn với thời lượng tương đương hành vi gian lận để đo được báo động nhầm.
 
 \begin{table}[H]
 \centering
@@ -54,12 +55,11 @@ ABSENT & Đứng dậy rời khỏi khung hình 8 giây trở lên \\ \hline
 MULTI\_PERSON & Một người khác bước vào phía sau hoặc bên cạnh \\ \hline
 PHONE & Xem điện thoại trên bàn, trên đùi hoặc dưới bàn \\ \hline
 BOOK & Mở sách hoặc tờ giấy ghi chú trên bàn \\ \hline
-LOOK\_DOWN & Nhìn xuống đùi (đầu và mắt cùng chúc xuống), có hoặc không cầm điện thoại dưới mép bàn, 6 giây trở lên \\ \hline
+LOOK\_DOWN & Nhìn xuống đùi (đầu và mắt cùng chúc xuống), có hoặc không cầm điện thoại, 6 giây trở lên \\ \hline
 LOOK\_AWAY & Quay đầu hoặc liếc mắt sang trái, phải hoặc nhìn lên 5 giây trở lên \\ \hline
 GAZE\_REPEATED & Liếc mắt nhanh sang bên hoặc xuống dưới (dưới 2 giây mỗi lần) rồi quay lại màn hình, lặp lại 5--8 lần trong khoảng 30 giây, như đọc tài liệu dán cạnh màn hình \\ \hline
-HAND\_NEAR\_FACE & Đưa tay lên tai như đang nghe, che miệng như đang nói \\ \hline
-HANDS\_OFF\_DESK & Đưa tay xuống dưới mép bàn 6 giây trở lên \\ \hline
-HOLDING\_OBJECT & Cầm điện thoại hoặc giấy trong tay \\ \hline
+FACE\_HIDDEN & Che mặt, quay lưng hoặc cúi khuất mặt khỏi webcam trong khi vẫn ngồi tại chỗ, 11 giây trở lên (diễn bổ sung, công cụ chưa sinh lời nhắc) \\ \hline
+SIDE\_NO\_VIEW & Xoay camera phụ sang hướng khác hoặc che ống kính 18 giây trở lên trong khi vẫn làm bài trước webcam (diễn bổ sung) \\ \hline
 OTHER\_VOICE & Người khác đứng ngoài khung hình đọc nhỏ đáp án hoặc nhắc bài trong khi thí sinh ngồi im, không mấp máy miệng \\ \hline
 LOUD\_SPEECH & Thí sinh đọc câu hỏi to rõ như nói chuyện, 3 giây trở lên \\ \hline
 LOUD\_NOISE & Tạo tiếng ồn lớn: bật nhạc to, gõ mạnh, tiếng máy khoan phát từ loa, 2 giây trở lên \\ \hline
@@ -69,6 +69,6 @@ LOUD\_NOISE & Tạo tiếng ồn lớn: bật nhạc to, gõ mạnh, tiếng má
 \label{tab:kich_ban}
 \end{table}
 
-Nhãn được ghi vào tệp \texttt{labels.csv} gồm ba cột \texttt{type, start, end} (giây, tính từ khung hình đầu tiên của camera chính). Sau đó chạy \texttt{eval.run\_offline} với danh sách thư mục kịch bản để phát lại và \texttt{eval.evaluate} với tùy chọn \texttt{-{}-latex} để sinh số liệu và các bảng trong Chương~4. Các nhãn âm thanh (OTHER\_VOICE, LOUD\_SPEECH, LOUD\_NOISE) hiện chưa được công cụ phát lại offline chấm vì dữ liệu thô chỉ gồm khung hình; các kịch bản này được đánh giá trực tuyến bằng cách đối chiếu sự kiện hệ thống ghi nhận với nhãn.
+Nhãn được ghi vào tệp \texttt{labels.csv} gồm ba cột \texttt{type, start, end} (giây, tính từ khung hình đầu tiên của camera chính). Sau đó chạy \texttt{eval.run\_offline} với danh sách thư mục kịch bản để phát lại và \texttt{eval.evaluate} để so khớp cảnh báo với nhãn. Các nhãn âm thanh (OTHER\_VOICE, LOUD\_SPEECH, LOUD\_NOISE) hiện chưa được công cụ phát lại offline chấm vì dữ liệu thô chỉ gồm khung hình; các kịch bản này được đánh giá trực tuyến bằng cách đối chiếu sự kiện hệ thống ghi nhận với nhãn.
 
 \end{document}

@@ -61,6 +61,12 @@ class _Track:
     alert: Alert | None = None
     level: float = 0.0
 
+    def shift(self, dt: float) -> None:
+        """Dời các mốc bắt đầu về sau `dt` giây: khoảng thời gian đó không được tính là vi phạm."""
+        self.since = {t: None if s is None else s + dt for t, s in self.since.items()}
+        if self.episode_start is not None:
+            self.episode_start += dt
+
 
 class GlanceCounter:
     """Đếm số lần "liếc" (hướng nhìn tổng hợp lệch khỏi tư thế chuẩn trong thời gian ngắn rồi
@@ -152,13 +158,22 @@ class RiskEngine:
     # ------------------------------------------------------------------
     def update(self, ts: float, obs: dict[str, CameraObservation]) -> list[Alert]:
         """Cập nhật với quan sát tại thời điểm ts; trả về các cảnh báo mới phát."""
+        # Khoảng trống không quan sát được (mất mạng, server quá tải): không biết chuyện gì xảy ra trong lúc đó nên chỉ
+        # tính `hole_credit_s` vào thời gian vi phạm. Thoáng thấy một hai lần cách xa nhau thì chưa đủ để cảnh báo, còn
+        # lần nào nhìn được cũng thấy vi phạm (mạng rất yếu, cố ý bóp băng thông) thì vẫn báo, chỉ chậm hơn.
+        hole = ts - self.last_ts if self.last_ts else 0.0
         self.last_ts = ts
+        skip = hole - self.ctx.hole_credit_s if hole > self.ctx.max_hole_s else 0.0
+        if skip:
+            self.glance.update(ts, None, self.ctx)
         self._update_baseline(obs)
         fired: list[Alert] = []
         for rule in self.rules:
             ev = rule.evidence(obs, self.ctx)
             lvl, cams = level_of(ev, rule.primary)
             tr = self.tracks[rule.type]
+            if skip and tr.alert is None:
+                tr.shift(skip)
             tr.level = lvl
             if lvl > 0:
                 if tr.episode_start is None:
@@ -175,9 +190,11 @@ class RiskEngine:
             # --- kiểm tra ngưỡng thời gian ---
             if tr.alert is None and tr.episode_start is not None:
                 thresholds = {"multi": rule.t_multi, "single": rule.t_single, "contested": rule.t_contested}
-                for tier, _ in TIERS:
+                for tier, need in TIERS:
                     t_need = thresholds[tier]
                     s = tr.since[tier]
+                    if lvl < need:  # chỉ phát khi vòng này còn thấy dấu hiệu: thoáng thấy một lần rồi hết thì không báo
+                        continue
                     if t_need is not None and s is not None and ts - s >= t_need:
                         a = Alert(
                             rule.type,

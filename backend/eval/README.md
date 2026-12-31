@@ -35,6 +35,10 @@ cái trước cả hai camera** để đồng bộ; đo thời điểm vỗ tay 
 | `LOOK_DOWN` | Nhìn xuống dưới bàn/đùi lâu | Cúi đầu và/hoặc liếc mắt xuống bàn/đùi ≥ 6 s |
 | `LOOK_AWAY` | Quay đầu/liếc mắt ra ngoài lâu | Quay đầu hoặc chỉ liếc mắt sang trái/phải, nhìn lên ≥ 5 s |
 | `GAZE_REPEATED` | Liếc mắt ra ngoài lặp lại | Liếc nhanh (0,3–2 s) sang bên hoặc xuống rồi quay lại màn hình, ≥ 5 lần trong 30 s; gán nhãn cả đoạn |
+| `FACE_HIDDEN` | Không thấy mặt thí sinh | Quay lưng, che mặt hoặc cúi gập đầu ≥ 9 s, người vẫn trong hình webcam |
+| `SIDE_NO_VIEW` | Camera phụ không thấy thí sinh | Xoay camera phụ ra chỗ khác ≥ 16 s, vẫn ngồi trước webcam |
+
+`FACE_HIDDEN` và `SIDE_NO_VIEW` thêm sau khi chốt kịch bản quay nên `eval/kich_ban` chưa có động tác riêng.
 
 Các luật `HANDS_OFF_DESK`, `HAND_NEAR_FACE`, `HOLDING_OBJECT` đã bỏ: nhãn của chúng trong `labels.csv` cũ
 được bỏ qua khi đánh giá, không tính là bỏ sót. Cầm điện thoại/sách vẫn gắn nhãn `PHONE`/`BOOK`.

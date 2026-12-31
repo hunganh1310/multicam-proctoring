@@ -7,7 +7,6 @@ import logging
 import struct
 import threading
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import numpy as np
@@ -19,6 +18,7 @@ from ..db import SessionLocal
 from ..models import Attempt, AttemptStatus, Event, EventStatus
 from ..risk.engine import Alert, RiskEngine
 from ..utils import remaining_seconds
+from .outbox import ProctorClient
 from .pause import PauseState
 from .processor import AttemptProcessor
 from .sync import CAMERAS
@@ -27,15 +27,12 @@ log = logging.getLogger(__name__)
 
 # Gói ảnh xem trực tiếp gửi cho giám thị: attempt_id uint32 | camera uint8 | JPEG
 LIVE_HEADER = struct.Struct("<IB")
+# Loại thông điệp chỉ có ý nghĩa với người đang xem trực tiếp lượt thi (có trong `subscribe`)
+LIVE_ONLY = ("status", "camera", "verify")
+# Phần của `status` mà lưới giám sát cần; trang chi tiết (full_rate) nhận đủ
+GRID_STATUS = {"type", "attempt_id", "exam_id", "active", "side_source", "net", "live", "paused", "pause_count",
+               "pause_reason", "pause_reasons", "pause_manual", "paused_total_s", "devices"}
 CLOSE_SEND_TIMEOUT_S = 5.0   # chờ gửi thông điệp cuối cho thí sinh trước khi đóng kết nối
-
-
-@dataclass(eq=False)
-class ProctorClient:
-    ws: WebSocket
-    user_id: int
-    subscriptions: set[int] = field(default_factory=set)   # attempt xem ảnh trực tiếp
-    full_rate: set[int] = field(default_factory=set)        # attempt xem ở tốc độ cao
 
 
 class ProctorService:
@@ -48,7 +45,9 @@ class ProctorService:
         self.processors: dict[int, AttemptProcessor] = {}
         self.proctors: set[ProctorClient] = set()
         self.candidates: dict[int, set[WebSocket]] = {}
-        self.side_conns: dict[int, WebSocket] = {}  # kết nối camera phụ đang dùng của mỗi lượt thi
+        # Kết nối đang dùng của mỗi camera mỗi lượt thi; kết nối mới thay kết nối cũ
+        self.main_conns: dict[int, WebSocket] = {}
+        self.side_conns: dict[int, WebSocket] = {}
         self._lock = threading.Lock()
         # Bắt đầu làm bài / nộp bài / đình chỉ loại trừ lẫn nhau (lấy khoá này TRƯỚC `_lock`)
         self.finish_lock = threading.Lock()
@@ -66,7 +65,7 @@ class ProctorService:
         try:
             self.analyzer = Analyzer.load(
                 s.models_dir, s.yolo_model, s.yolo_conf, s.device,
-                Schedule(s.face_every, s.headpose_every, s.hands_every, s.yolo_every),
+                Schedule(s.face_every, s.headpose_every, s.hands_every, s.yolo_every, s.face_side_every),
             )
             log.info("Đã nạp xong các mô hình CV")
         except Exception as e:  # thiếu file mô hình,...
@@ -237,7 +236,7 @@ class ProctorService:
         if self.loop is None:
             return
         msg.setdefault("exam_id", exam_id)
-        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._broadcast(attempt_id, msg)))
+        self.loop.call_soon_threadsafe(self._broadcast, attempt_id, msg)
 
     def notify_candidate(self, attempt_id: int, msg: dict) -> None:
         """Gửi thông điệp cho WS camera chính của thí sinh (gọi được từ luồng bất kỳ)."""
@@ -255,6 +254,7 @@ class ProctorService:
         def run() -> None:
             text = json.dumps(msg, default=str)
             conns = [(ws, text) for ws in self.candidates.pop(attempt_id, ())]
+            self.main_conns.pop(attempt_id, None)
             side = self.side_conns.pop(attempt_id, None)
             if side is not None:
                 conns.append((side, None))
@@ -298,51 +298,56 @@ class ProctorService:
             except Exception:
                 self.candidates.get(attempt_id, set()).discard(ws)
 
-    async def _broadcast(self, attempt_id: int, msg: dict) -> None:
-        text = json.dumps(msg, default=str)
-        dead = []
+    def _broadcast(self, attempt_id: int, msg: dict) -> None:
+        """Xếp hàng cho từng giám thị (không chờ mạng của ai). Chạy trong event loop."""
+        kind = msg["type"]
+        full = json.dumps(msg, default=str)
+        slim: str | None = None
         for c in list(self.proctors):
-            try:
-                await c.ws.send_text(text)
-            except Exception:
-                dead.append(c)
-        for c in dead:
-            self.proctors.discard(c)
+            if kind in LIVE_ONLY:  # trạng thái mỗi giây: chỉ gửi cho người đang xem lượt thi này
+                if attempt_id not in c.subscriptions:
+                    continue
+                if kind == "status" and c.acks and attempt_id not in c.full_rate:  # giao diện cũ vẫn cần bản đầy đủ
+                    if slim is None:
+                        slim = json.dumps({k: v for k, v in msg.items() if k in GRID_STATUS}, default=str)
+                    c.send_text(slim, key=attempt_id)
+                    continue
+            c.send_text(full, key=attempt_id if kind == "status" else None)
         # Thí sinh chỉ nhận nhắc nhở ở mức chung, không lộ chi tiết luật
-        if msg["type"] == "alert":
-            note = {"type": "warning",
-                    "message": "Hệ thống ghi nhận một hành vi bất thường. Hãy giữ tư thế làm bài và tuân thủ quy chế."}
-            for ws in list(self.candidates.get(attempt_id, ())):
-                try:
-                    await ws.send_text(json.dumps(note))
-                except Exception:
-                    self.candidates.get(attempt_id, set()).discard(ws)
+        if kind == "alert":
+            asyncio.ensure_future(self._send_candidate(attempt_id, {
+                "type": "warning",
+                "message": "Hệ thống ghi nhận một hành vi bất thường. Hãy giữ tư thế làm bài và tuân thủ quy chế."}))
 
     async def _live_preview_loop(self) -> None:
-        """Gửi ảnh mới nhất của các camera đang được giám thị theo dõi."""
+        """Đưa khung mới nhất của các camera đang được theo dõi vào hàng gửi của từng giám thị."""
         tick = 0
-        last_sent: dict[tuple[int, int, str], int] = {}
         while True:
             await asyncio.sleep(0.2)
             tick += 1
             for c in list(self.proctors):
-                for aid in list(c.subscriptions):
-                    if aid not in c.full_rate and tick % 5:  # lưới tổng quan: 1 fps
-                        continue
-                    p = self.processors.get(aid)
-                    if not p:
-                        continue
-                    for ci, cam in enumerate(CAMERAS):
-                        f = p.buffers[cam].latest()
-                        key = (id(c), aid, cam)
-                        if f is None or last_sent.get(key) == f.seq:
-                            continue
-                        last_sent[key] = f.seq
-                        try:
-                            await c.ws.send_bytes(LIVE_HEADER.pack(aid, ci) + f.jpeg)
-                        except Exception:
-                            self.proctors.discard(c)
-                            break
+                try:
+                    await self._offer_frames(c, tick)
+                except Exception:  # noqa: BLE001 - một khung lỗi không được làm dừng hình của mọi giám thị
+                    log.exception("Lỗi khi gửi hình trực tiếp")
+
+    async def _offer_frames(self, c: ProctorClient, tick: int) -> None:
+        for aid in list(c.subscriptions):
+            full = aid in c.full_rate
+            if not full and tick % 5:  # lưới tổng quan: 1 fps, ảnh thu nhỏ
+                continue
+            p = self.processors.get(aid)
+            if not p:
+                continue
+            for ci, cam in enumerate(CAMERAS):
+                f = p.buffers[cam].latest()
+                if f is None or c.offered.get((aid, ci)) == f.ts:
+                    continue
+                data = f.jpeg if full else await asyncio.to_thread(f.thumbnail)
+                if aid not in c.subscriptions:  # đổi trang trong lúc chờ
+                    break
+                c.offered[(aid, ci)] = f.ts
+                c.offer_frame((aid, ci), LIVE_HEADER.pack(aid, ci) + data)
 
 
 service = ProctorService()

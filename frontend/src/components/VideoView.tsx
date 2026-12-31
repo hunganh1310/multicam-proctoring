@@ -15,12 +15,3 @@ export function VideoView({ stream, label, mirror }: { stream?: MediaStream; lab
     </div>
   )
 }
-
-export function ImageView({ src, label }: { src?: string; label?: string }) {
-  return (
-    <div className="video-box">
-      {src ? <img src={src} alt={label} /> : <div className="empty">Không có tín hiệu</div>}
-      {label && <span className="tag">{label}</span>}
-    </div>
-  )
-}

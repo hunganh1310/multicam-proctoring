@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { listCameras, SIDE_PLACEMENT } from '../lib/cameraPrefs'
 import { candidateSession, SideState } from '../lib/candidateSession'
+import { NetBadge } from './NetBadge'
 import { VideoView } from './VideoView'
 
 export function useSideCamera(): SideState {
@@ -37,15 +38,14 @@ export default function UsbSideCamera({ attemptId, mainId }: { attemptId: number
           <option value="">{options.length ? '– Chọn webcam USB –' : 'Chưa thấy webcam thứ hai'}</option>
           {options.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || d.deviceId.slice(0, 8)}</option>)}
         </select>
-        {side.stats?.connected ? <span className="badge ok">Đang gửi hình</span> : side.stream && <span className="badge">Đang kết nối…</span>}
+        {side.stats?.connected ? <NetBadge net={side.stats.net} title={`${side.stats.fps} fps · ${side.stats.tier} · ${side.stats.kbps} kbps`} /> : side.stream && <span className="badge">Đang kết nối…</span>}
       </div>
       {side.stream && (
         <div style={{ marginTop: 8 }}>
           <VideoView stream={side.stream} label="Camera phụ" />
-          {side.stats && <p className="muted">{side.stats.fps} fps · chất lượng {side.stats.tier} · {side.stats.kbps} kbps</p>}
         </div>
       )}
-      {(side.error || side.stats?.lastError) && <p className="error">{side.error || side.stats?.lastError}</p>}
+      {(side.error || side.stats?.lastError) && <p className="error" role="alert">{side.error || side.stats?.lastError}</p>}
       {side.error && side.deviceId && <button className="ghost" onClick={() => void candidateSession.ensureSide(attemptId, side.deviceId)}>Thử mở lại</button>}
     </div>
   )
